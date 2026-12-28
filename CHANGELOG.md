@@ -4,6 +4,8 @@ All notable changes to OpenMSnip. The format is based on [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-28
+
 ### Fixed
 
 - **The lists in the translation window no longer give it scroll bars.** Opening the services, the languages or the last translations showed two white bars at its edges.
