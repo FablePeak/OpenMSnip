@@ -161,6 +161,29 @@ public static partial class UiTests
             Equal("m-a: first text", AnswerOf(w, "Model a")); True(Words(w).Contains("History")); Equal(2, fake.Calls.Count);
             await Push(w, "Last translations"); await Push(w, "Clear translation history"); Equal(0, TranslationHistory.Entries.Count); True(Words(w).Contains("no translations yet"));
         });
+        await WithServices("the panels fit into a small window", [Llm("a"), Hook("b"), Llm("c")], Echo, async fake =>
+        {
+            App.Config.KeepTranslateWindow = true;
+            var w = await Opened(() => TranslateView.Show("")); await Frames(300);
+            Element Part(string css) => Tree(w).First(e => e.ClassName?.Split(' ').Contains(css) == true);
+            foreach (var task in new[] { "Translate", "Improve" })
+            {
+                await Push(w, task);
+                foreach (var (button, picture) in new[] { ("Last translations", "history"), ("Services to use and compare", "services"), ("Translate into", "languages"), ("Language of the text", "source") })
+                {
+                    if (!Has(w, button)) continue;
+                    await Push(w, button); await Frames(200); Save(w, $"translation-small-{task}-{picture}");
+                    var (panel, window) = (Part("tr-panel").GetBoundingClientRect(), w.ClientSize);
+                    True(panel.X >= 10 && panel.Y >= 9 && panel.Right <= window.Width - 10 && panel.Bottom <= window.Height - 9, $"{picture}: {panel} in {window}");
+                    // The window itself never scrolls.
+                    Equal(new Point(0, 0), Tree(w).First().ScrollController?.MaxOffset ?? default);
+                    if (picture is "history" or "services") True(panel.Height <= Part("tr-panel-list").GetBoundingClientRect().Height + 3, $"{picture} is higher than its content: {panel}");
+                    await Click(w, new Point(4, 4)); True(!Tree(w).Any(e => e.ClassName?.StartsWith("tr-panel") == true), "a click beside the panel closes it");
+                }
+            }
+            // The empty space around a low panel belongs to the window: a click there closes the panel too.
+            await Push(w, "Last translations"); await Click(w, new Point(300, 200)); True(!Tree(w).Any(e => e.ClassName?.StartsWith("tr-panel") == true), "a click below the panel closes it");
+        });
         await WithServices("tools for the text", [Llm("a")], Echo, async fake =>
         {
             App.Config.KeepTranslateWindow = true;

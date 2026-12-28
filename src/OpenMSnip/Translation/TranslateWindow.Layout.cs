@@ -19,8 +19,9 @@ public sealed partial class TranslateView
     SearchList? _picker;
     string? _tip;
 
+    // Clipped, because a layer over the whole frame counts with the padding on top and would give the window scroll bars.
     protected override string GlobalStyleSheet => """
-        .tr { outline: none; position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 8px; }
+        .tr { outline: none; position: relative; width: 100%; height: 100%; overflow: clip; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 8px; }
         .tr-split { width: 100%; height: 100%; display: flex; flex-direction: row; }
         .tr-picture { position: relative; flex: 1; min-width: 0; margin: 10px 0 10px 12px; border: 1px solid var(--aw-border); border-radius: 9px; background-color: var(--aw-surface); }
         .tr-beside { width: 440px; flex-shrink: 0; }
@@ -58,14 +59,20 @@ public sealed partial class TranslateView
         .tr-bullet.in2 { padding-left: 30px; }
         .tr-error { color: var(--aw-danger); font-size: 13px; line-height: 1.45; user-select: text; }
         .tr-status { flex-shrink: 0; font-size: 11.500px; color: var(--aw-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .tr-behind { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
-        .tr-panel { position: absolute; right: 12px; width: 330px; display: flex; flex-direction: column; background-color: var(--aw-bg); border: 1px solid var(--aw-border); border-radius: 10px; box-shadow: 0 8px 26px #00000047; }
-        .tr-panel.source { left: 12px; right: auto; width: 290px; }
-        .tr-panel.history { left: 60px; width: auto; }
+        .tr-behind { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+        .tr-place { position: absolute; left: 12px; right: 12px; top: 10px; bottom: 10px; display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; }
+        .tr-place.source { align-items: flex-start; }
+        .tr-above { min-height: 0; }
+        .tr-panel { flex: 0 1 auto; min-height: 0; max-height: 280px; width: 330px; pointer-events: auto; display: flex; flex-direction: column; background-color: var(--aw-bg); border: 1px solid var(--aw-border); border-radius: 10px; box-shadow: 0 8px 26px #00000047; }
+        .tr-panel.languages { flex-basis: 330px; max-height: none; }
+        .tr-panel.source { width: 290px; }
+        .tr-panel.history { width: auto; align-self: stretch; margin-left: 48px; }
+        .tr-panel-scroll { flex: 0 1 auto; min-height: 0; }
         .tr-panel-list { padding: 6px; }
         .tr-hint { padding: 6px 8px; font-size: 12px; color: var(--aw-text-muted); }
         .tr-item { min-height: 32px; padding: 2px 8px; border-radius: 6px; display: flex; flex-direction: row; align-items: center; gap: 6px; cursor: pointer; }
         .tr-item:hover { background-color: #8080802e; }
+        .tr-item .ib.on.off { opacity: 1; }
         .tr-item-text { flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         """;
 
@@ -254,14 +261,20 @@ public sealed partial class TranslateView
 
     Node PanelNode()
     {
-        // As much room as the window has. The panel covers the row that opened it when there is too little below.
-        float window = _window?.ClientSize.Height ?? 300, height = MathF.Min(_picker is null ? 280 : 330, window - 20);
-        float top = MathF.Min(_panel == Panel.History ? 44 : (_picks.Current?.GetBoundingClientRect().Bottom ?? 40) + 4, window - height - 10);
+        // As high as its content, below the row that opened it. With too little room there the space above gives way first, so the
+        // panel covers that row, and only then the panel gets lower and scrolls.
+        float above = _panel == Panel.History ? 34 : MathF.Max(0, (_picks.Current?.GetBoundingClientRect().Bottom ?? 40) - 6);
         return new Div
         {
-            Class = _panel switch { Panel.Source => "tr-panel source", Panel.History => "tr-panel history", _ => "tr-panel" }, Key = _panel,
-            Style = string.Create(CultureInfo.InvariantCulture, $"top:{top}px;height:{height}px"),
-            Children = [_picker ?? (Node)new ScrollViewer { Class = "tr-scroll", Content = _panel == Panel.Services ? ServiceList() : HistoryList() }],
+            Class = _panel == Panel.Source ? "tr-place source" : "tr-place", Key = _panel, Children =
+            [
+                new Div { Class = "tr-above", Style = string.Create(CultureInfo.InvariantCulture, $"flex:0 100000 {above}px") },
+                new Div
+                {
+                    Class = _panel switch { Panel.Source => "tr-panel languages source", Panel.Target => "tr-panel languages", Panel.History => "tr-panel history", _ => "tr-panel" },
+                    Children = [_picker ?? (Node)new ScrollViewer { Class = "tr-panel-scroll", Content = _panel == Panel.Services ? ServiceList() : HistoryList() }],
+                },
+            ],
         };
     }
 

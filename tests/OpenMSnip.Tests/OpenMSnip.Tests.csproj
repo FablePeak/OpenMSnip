@@ -8,6 +8,7 @@
     <!-- Compiled in the same way as the program. -->
     <OptimizationPreference>Size</OptimizationPreference>
     <IlcDehydrate>false</IlcDehydrate>
+    <IlcInstructionSet>x86-64-v2</IlcInstructionSet>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\OpenMSnip\OpenMSnip.csproj" />

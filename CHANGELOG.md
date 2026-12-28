@@ -4,6 +4,15 @@ All notable changes to OpenMSnip. The format is based on [Keep a Changelog](http
 
 ## [Unreleased]
 
+### Fixed
+
+- **The lists in the translation window no longer give it scroll bars.** Opening the services, the languages or the last translations showed two white bars at its edges.
+- The services and the last translations are as high as their content and leave the rest of the window visible. The check mark of the only chosen service is no longer faint.
+
+### Changed
+
+- The windows are drawn with AwAUI 0.3.27.
+
 ## [0.4.1] - 2026-12-25
 
 ### Fixed

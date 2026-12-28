@@ -15,6 +15,8 @@
     <OptimizationPreference>Size</OptimizationPreference>
     <!-- Size would also pack the data about types. That takes 4 MB off the file, but unpacking it costs 6 MB of memory all day. -->
     <IlcDehydrate>false</IlcDehydrate>
+    <!-- AwAUI would ask for AVX2, and the program would not start on older processors. -->
+    <IlcInstructionSet>x86-64-v2</IlcInstructionSet>
     <!-- The log holds only the kind and the message of an error, so the names of all methods are not needed. -->
     <StackTraceSupport>false</StackTraceSupport>
     <EventSourceSupport>false</EventSourceSupport>
