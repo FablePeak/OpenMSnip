@@ -30,7 +30,7 @@ jobs:
           scripts/package.ps1
           dotnet publish tests/OpenMSnip.Tests/OpenMSnip.Tests.csproj -c Release -r win-x64 -o artifacts/tests -p:DebugType=none
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          scripts/test.ps1 -Exe artifacts/tests/OpenMSnip.Tests.exe
+          scripts/test.ps1 -Parts 3 -Minutes 15 -Exe artifacts/tests/OpenMSnip.Tests.exe
       - name: Publish
         shell: pwsh
         env:

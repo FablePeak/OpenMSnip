@@ -4,6 +4,8 @@ All notable changes to OpenMSnip. The format is based on [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
 ### Added
 
 - **The eraser takes away what stands in the picture itself.** Until now it only removed marks. Text, icons and other things in the screenshot are painted over with the color of the ground around them, in a capture, in the editor and on pins. Marks come first: a stroke that touches one erases only the mark. Undo brings everything back, and text recognition does not see what was erased. On photos and patterns the place stays visible, because only one color is used at each point.

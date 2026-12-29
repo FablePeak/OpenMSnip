@@ -50,6 +50,9 @@ public static partial class LiveTests
         Win32.SendInput(4, keys, sizeof(Win32.INPUT));
     }
 
+    /// <summary>Ctrl+C from a program within a second after a drag looks like a dictionary and is ignored, so this waits longer.</summary>
+    static async Task PressCopy(nint window) { await Task.Delay(1100); await PressIn(window, Ctrl, (ushort)'C'); }
+
     /// <summary>Keys go to whoever is in front, so nothing is pressed while that is another program.</summary>
     static async Task PressIn(nint window, params ushort[] keys)
     {
@@ -115,10 +118,9 @@ public static partial class LiveTests
                 await Click(place.Left + (int)(60 * scale), (place.Top + place.Bottom) / 2);
                 nint overlay = await Until("the overlay", () => Overlay());
                 await Until("the keyboard for the overlay", () => Win32.GetForegroundWindow() == overlay);
-                await PostDrag(overlay, region);
-                // Sooner it would look like the copy of a dictionary.
-                await Task.Delay(300);
-                await PressIn(overlay, Ctrl, (ushort)'C');
+                // The pointer still lies on the toolbar. Its own movements would end a drag that only consists of messages.
+                await RealDrag((region.X, region.Y), (region.X + region.Width, region.Y + region.Height), w => w == overlay);
+                await PressCopy(overlay);
                 using (var copied = await ClipboardImage(before)) Equal(0.0, Difference(expected, copied), "the toolbar is not in the picture");
                 await Task.Delay(500);
                 Equal(bar, OwnWindow(MainBar.Title), "the same toolbar is there again");
@@ -193,14 +195,26 @@ public static partial class LiveTests
                 True(Dark(expected, 36, 60) > 300, "there is a text"); Equal(0, Dark(image, 36, 60), "it is gone"); Equal(Dark(expected, 100, 390), Dark(image, 100, 390), "the others are there");
             }
 
-            own = await Capture(); var keys = "123456789"; int before = 0;
+            // The right column shows no text, and there is nothing to blur. So the last row goes from right to left.
+            static int Column(int i) => i < 6 ? i % 3 : 2 - i % 3;
+            own = await Capture(); var keys = "123456789"; var missing = new List<string>();
             for (int i = 0; i < keys.Length; i++)
             {
-                await PressIn(own, keys[i]); float x = 30 + i % 3 * 200, y = 30 + i / 3 * 125; await Pull(own, x, y, x + 130, y + 80);
-                using var shown = ScreenCapture.Capture(region); int changed = (int)(Difference(expected, shown) * shown.Width * shown.Height);
-                True(changed > before + 60, $"the tool of key {keys[i]} draws: {before} and {changed} pixels"); before = changed;
+                await PressIn(own, keys[i]); float x = 30 + Column(i) * 200, y = 30 + i / 3 * 125; await Pull(own, x, y, x + 130, y + 80);
+                using var shown = ScreenCapture.Capture(region); Keep(shown, $"mouse-tool-{keys[i]}");
             }
-            using (var image = await Copied(own)) { Keep(image, "mouse-tools"); True(Difference(expected, image) is > 0.02 and < 0.5); }
+            using (var image = await Copied(own))
+            {
+                Keep(image, "mouse-tools");
+                // The copy has no handles and bars, so what differs in the field of a tool is what the tool drew.
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    int changed = 0, left = (int)((25 + Column(i) * 200) * s), top = (int)((25 + i / 3 * 125) * s);
+                    for (int y = top; y < top + (int)(90 * s); y++) for (int x = left; x < left + (int)(140 * s); x++) if (expected.Sample(x, y) != image.Sample(x, y)) changed++;
+                    if (changed < 100) missing.Add($"key {keys[i]}: {changed} pixels");
+                }
+                True(missing.Count == 0, "every tool draws, but " + string.Join(", ", missing));
+            }
 
             own = await Capture(); await PressIn(own, (ushort)'1'); await Pull(own, 60, 60, 260, 200); await PressIn(own, Ctrl, (ushort)'Z'); await PressIn(own, (ushort)'1');
             await Pull(own, 620, 400, 560, 340); await Pull(own, 200, 150, 220, 160);
@@ -240,7 +254,7 @@ public static partial class LiveTests
                 await Task.Delay(500);
                 True(CaptureSession.IsActive && Win32.GetClipboardSequenceNumber() == untouched, $"the capture goes on after the copy of another program, round {i + 1}");
                 }
-                await PressIn(own, Ctrl, (ushort)'C');
+                await PressCopy(own);
                 using (var copied = await ClipboardImage(untouched)) Equal(0.0, Difference(expected, copied), "a drag with the real mouse, Ctrl+C");
                 await Until("the end of the capture", () => !CaptureSession.IsActive);
 
@@ -254,7 +268,7 @@ public static partial class LiveTests
                 True(LetterKeys.IsTyping == true, "W chose the text tool"); True(!other.Saw('A', 'W'), "commands stay in the capture");
                 foreach (char c in "VIEETJ") await PressIn(own, c); True(other.SawAll("VIETJ"), "a text goes through the programs for typing"); PostMessageW(own, 0x102, ' ', 1);
                 foreach (char c in "Look here") PostMessageW(own, 0x102, c, 1); await Task.Delay(300); using (var middle = ScreenCapture.Capture(region)) Keep(middle, "marks-typing");
-                await PostKey(own, 13); await Task.Delay(100); await PostKey(own, 27); await Task.Delay(100); await PressIn(own, Ctrl, (ushort)'C');
+                await PostKey(own, 13); await Task.Delay(100); await PostKey(own, 27); await Task.Delay(100); await PressCopy(own);
                 using (var copied = await ClipboardImage(untouched)) { Keep(copied, "marks"); True(Difference(expected, copied) is > 0.005 and < 0.3, $"{Difference(expected, copied)}"); }
                 await Until("the end of the capture", () => !CaptureSession.IsActive);
 
@@ -264,7 +278,7 @@ public static partial class LiveTests
                 await PressIn(window, (ushort)'R');
                 await PostDrag(window, new PixelRect(region.X + 300, region.Y + 200, 200, 120));
                 await PressIn(window, Ctrl, (ushort)'Z'); await PressIn(window, Ctrl, (ushort)'Y'); await PressIn(window, Ctrl, (ushort)'Z');
-                await PressIn(window, Ctrl, (ushort)'C');
+                await PressCopy(window);
                 using (var copied = await ClipboardImage(before)) Equal(0.0, Difference(expected, copied), "Ctrl+Z, Ctrl+Y, Ctrl+C");
 
                 App.Config.FilenameTemplate = "typed";

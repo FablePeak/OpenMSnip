@@ -495,7 +495,8 @@ public static partial class LiveTests
         {
             // Otherwise a test would only fail much later, and look like a fault of the program.
             True(GetAsyncKeyState(1) < 0, $"Windows does not press the button: taken {taken}, the right button is {(right ? "held" : "free")}, below the pointer is {Kind(WindowAt(from))}");
-            for (int i = 1; i <= 25; i++) { MoveTo(from.X + (to.X - from.X) * i / 25, from.Y + (to.Y - from.Y) * i / 25); Mouse(1); Thread.Sleep(16); }
+            int steps = from == to ? 1 : 25;
+            for (int i = 1; i <= steps; i++) { MoveTo(from.X + (to.X - from.X) * i / steps, from.Y + (to.Y - from.Y) * i / steps); Mouse(1); Thread.Sleep(16); }
             Thread.Sleep(250);
             MoveTo(to.X, to.Y);
             if (!over(WindowAt(to))) { Escape(); throw new AssertException("another window is at the end of the drag: " + Kind(WindowAt(to))); }
