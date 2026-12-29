@@ -123,6 +123,7 @@ public static partial class UiTests
         var display = new Display(1, "test", new PixelRect(0, 0, (int)(1280 * scale), (int)(720 * scale)), new PixelRect(0, 0, (int)(1280 * scale), (int)(680 * scale)), scale, true);
         CaptureSession.Start(immediate, r => result = r, [(display, Desktop((int)(1280 * scale), (int)(720 * scale), scale))], s_windows);
         await Frames(150);
+        await WaitFor(() => Shown("OpenMSnip Capture") is not null, "the capture");
         // The real pointer may be anywhere, but the capture greets the display with the pointer.
         // A message of the test before may still appear above it.
         var window = Window("OpenMSnip Capture");
@@ -231,6 +232,7 @@ public static partial class UiTests
         await MoreKeyScenarios();
         await BarScenarios();
         await CaptureScenarios();
+        await ToolScenarios();
         await DrawingLooks();
         await RecordingScenarios();
         await LongShotScenarios();

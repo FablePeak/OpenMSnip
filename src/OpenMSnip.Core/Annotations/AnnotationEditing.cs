@@ -39,6 +39,7 @@ public static class AnnotationEditing
         Annotation.Step s => [(AnnotationHandle.StepRadius, RadiusHandle(s))],
         Annotation.Shape s => BoxHandles(s.Box, edges: true),
         Annotation.Label { Tail: { } tail } => [(AnnotationHandle.TextTail, tail), .. BoxHandles(a.HandleBox!.Value, edges: false)],
+        Annotation.Cover => [],
         Annotation.Freehand or Annotation.Label => a.HandleBox is { } box ? BoxHandles(box, edges: false) : [],
     };
 
@@ -106,7 +107,7 @@ public static class AnnotationEditing
             Annotation.Step => $"{Px(a.Style.StepRadius * 2)} px",
             Annotation.Line { Anchors.IsEmpty: false } l => $"{Px(Curve.Length(Curve.Path(l)))} px",
             Annotation.Line l => $"{Px(Geometry.Distance(l.Start, l.End))} px · {Degrees(l)}°",
-            Annotation.Shape or Annotation.Freehand => $"{Px(box.Width)} × {Px(box.Height)}",
+            Annotation.Shape or Annotation.Freehand or Annotation.Cover => $"{Px(box.Width)} × {Px(box.Height)}",
         };
     }
 
@@ -146,6 +147,7 @@ public static class AnnotationEditing
                 _ => l with { End = Snapped(l.Anchors is [.., var last] ? last : l.Start) },
             },
             Annotation.Freehand f => ResizeStroke(f, handle, target, shift, MathF.Max(8, minSize)),
+            Annotation.Cover => a,
             Annotation.Shape s => s with { Box = ResizeBox(s.Box, handle, target, shift, minSize) },
         };
     }

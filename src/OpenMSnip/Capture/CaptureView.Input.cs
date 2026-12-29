@@ -109,11 +109,11 @@ public sealed partial class CaptureView
         bool typing = _ink.Editing is not null;
         _root.Current?.Focus();
         if (typing) { _ink.CommitText(); return; }
-        _shiftAlone = false;
+        _shiftAlone = _leaving = false;
         if (TranslationPointer(e, down: true)) return;
         var p = _mouse = e.Position;
         _hasMouse = true;
-        if (e.Button == PointerButtons.Right) { StepBack(); return; }
+        if (e.Button == PointerButtons.Right) { StepBack(e); return; }
         if (e.Button == PointerButtons.Middle) { Finish(CaptureAction.Pin); return; }
         if (e.Button != PointerButtons.Left) return;
         // A click beside the open menu only closes it.
@@ -128,20 +128,44 @@ public sealed partial class CaptureView
             // The selected mark comes first, then the corners of the region, then the other marks.
             if (_ink.HandleAt(p) is null)
             {
-                if (Geometry.HitHandle(p, selection) is { } corner) { Start(new Drag.Resize(p, selection, corner)); return; }
+                // The eraser may begin beside the region, but not on its edge.
+                if ((_ink.Tool == ToolKind.Eraser && !selection.Contains(p) ? Geometry.HitHandleOrEdge(p, selection) : Geometry.HitHandle(p, selection)) is { } corner) { Start(new Drag.Resize(p, selection, corner)); return; }
                 if (_space && selection.Contains(p)) { Start(new Drag.Move(p, selection)); return; }
             }
-            if (_ink.PointerDown(p, e.Modifiers, _clicks.Press(e))) { Refresh(); return; }
+            if (_ink.PointerDown(p, e.Modifiers, _clicks.Press(e), beside: true)) { Refresh(); return; }
             if (Geometry.HitHandleOrEdge(p, selection) is { } handle) { Start(new Drag.Resize(p, selection, handle)); return; }
             if (selection.Contains(p)) { Start(new Drag.Move(p, selection)); return; }
             // Marks belong to the region, so a stray click outside must not discard them.
-            if (!_ink.Doc.IsEmpty || _ink.Tool is not null) return;
+            if (HasMarks) return;
         }
-        _session.Claim(this);
-        _hasMouse = true;
-        _drag = new Drag.Press(p);
+        else if (_session.HasMarksBeside(this)) return;
+        _drag = new Drag.Press(p, _selection);
         Refresh();
     }
+
+    internal bool HasMarks => !_ink.Doc.IsEmpty || _ink.Tool is not null;
+
+    /// <summary>The button can come up where this window does not hear of it. Then the next move is one without it.</summary>
+    void Moved(PointerEvent e)
+    {
+        if (!e.Buttons.HasFlag(PointerButtons.Left)) PointerLost();
+        PointerMove(e);
+    }
+
+    /// <summary>Another window took the mouse. What was drawn until then stays, but nothing is finished with it.</summary>
+    void PointerLost()
+    {
+        if (ReleaseBars()) return;
+        if (_ink.IsDragging) { _ink.PointerUp(); return; }
+        if (_drag is not { } drag) return;
+        _drag = null;
+        if (drag is Drag.Create { Before: var before } && (_session.Immediate is not null || TooSmall)) SetSelection(before);
+        UpdateCursor();
+        Refresh();
+    }
+
+    /// <summary>Less than what somebody would draw on purpose.</summary>
+    bool TooSmall => _selection is { Width: < 3 } or { Height: < 3 };
 
     void PointerMove(PointerEvent e)
     {
@@ -154,12 +178,17 @@ public sealed partial class CaptureView
         if (_tipsBox.Intersects(NearPointer)) Invalidate();
         if (!_hasMouse) { _hasMouse = true; Invalidate(); }
         if (_ink.IsDragging) { _ink.PointerMove(p, e.Modifiers); return; }
-        if (_drag is Drag.Press { Anchor: var pressed } && Geometry.Distance(pressed, p) > 4) _drag = new Drag.Create(pressed);
+        if (_drag is Drag.Press { Anchor: var pressed } press && Geometry.Distance(pressed, p) > 4)
+        {
+            _session.Claim(this);
+            _drag = new Drag.Create(pressed, press.Before);
+            Invalidate();
+        }
         switch (_drag)
         {
-            case Drag.Create { Anchor: var anchor }:
+            case Drag.Create { Anchor: var anchor } create:
                 // Space takes the whole region along while it is drawn.
-                if (_space) _drag = new Drag.Create(anchor = new Point(anchor.X + p.X - previous.X, anchor.Y + p.Y - previous.Y));
+                if (_space) _drag = create with { Anchor = anchor = new Point(anchor.X + p.X - previous.X, anchor.Y + p.Y - previous.Y) };
                 SetSelection(Geometry.Normalized(anchor, Geometry.Clamp(shift ? Geometry.SquareEnd(anchor, p) : p, Bounds)));
                 break;
             case Drag.Move m: MoveSelection(m.Initial.Offset(p.X - m.Anchor.X, p.Y - m.Anchor.Y)); break;
@@ -177,6 +206,7 @@ public sealed partial class CaptureView
 
     void PointerUp(PointerEvent e)
     {
+        if (_leaving && e.Button == PointerButtons.Right) { _session.Cancel(); return; }
         if (TranslationPointer(e, down: false)) return;
         // The framework may leave out or predict moves, so the place of the release decides.
         if (_drag is not null || _ink.IsDragging || _barsGrip is not null) PointerMove(e);
@@ -196,8 +226,10 @@ public sealed partial class CaptureView
             case Drag.Move { Initial: var before } when _selection == before && ClickedTwice(e.Position, before): Finish(CaptureAction.Copy); return;
             // Alt and a click take the window alone; the overlay stays until its picture is there.
             case Drag.Press when e.Modifiers.Has(KeyModifiers.Alt) && _session.Immediate is null: TakeWindow(CaptureAction.Copy); Refresh(); return;
-            case Drag.Press: SetSelection(HoverRect); break;
-            case Drag.Create when _selection is { Width: < 3 } or { Height: < 3 }: SetSelection(null); break;
+            // Beside a region a click changes nothing: it mostly missed a button. Only a drag begins a new one.
+            case Drag.Press { Before: not null }: break;
+            case Drag.Press: _session.Claim(this); SetSelection(HoverRect); break;
+            case Drag.Create { Before: var before } when TooSmall: SetSelection(before); break;
         }
         if (drag is Drag.Press or Drag.Create && _selection is not null && _session.Immediate is { } action) { Finish(action); return; }
         UpdateCursor();
@@ -256,7 +288,7 @@ public sealed partial class CaptureView
     }
 
     /// <summary>Esc and right click undo one thing at a time and finally leave the capture.</summary>
-    void StepBack()
+    void StepBack(PointerEvent? click = null)
     {
         if (_saveMenu || _moreMenu) (_saveMenu, _moreMenu) = (false, false);
         else if (_nextClick is not null) OnNextClick(null);
@@ -269,7 +301,8 @@ public sealed partial class CaptureView
             _drag = null;
             switch (drag)
             {
-                case Drag.Press or Drag.Create: SetSelection(null); break;
+                case Drag.Press p: SetSelection(p.Before); break;
+                case Drag.Create c: SetSelection(c.Before); break;
                 case Drag.Move m: MoveSelection(m.Initial); break;
                 case Drag.Resize r: SetSelection(r.Initial); break;
             }
@@ -280,8 +313,9 @@ public sealed partial class CaptureView
             _barsAt = null;
             _ink.Reset();
             (_backdrop, _watermark) = (BackdropStyle.None, WatermarkStyle.None);
-            UpdateSnap();
         }
+        // The window below would get the end of the click and open its menu.
+        else if (click is not null) { _leaving = true; _root.Current?.SetPointerCapture(click.PointerId); return; }
         else { _session.Cancel(); return; }
         UpdateCursor();
         Refresh();
@@ -290,6 +324,8 @@ public sealed partial class CaptureView
     // ---- keyboard ----
 
     bool _shiftAlone;
+    /// <summary>The right button is down, and the capture ends when it comes up.</summary>
+    bool _leaving;
 
     void KeyUp(KeyEvent e)
     {

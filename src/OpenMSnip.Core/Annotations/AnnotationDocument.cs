@@ -60,6 +60,16 @@ public sealed class AnnotationDocument
         Items = Items.Add(a);
     }
 
+    /// <summary>Erased places are the first of the marks, so that everything else lies above them.</summary>
+    public int Covers { get { int n = 0; while (n < Items.Count && Items[n] is Annotation.Cover) n++; return n; } }
+
+    public void AddCover(Annotation.Cover cover)
+    {
+        if (cover.IsTrivial) return;
+        if (_pending is null) Push(Items);
+        Items = Items.Insert(Covers, cover);
+    }
+
     /// <summary>Replaces a mark. Recorded as one step unless a transaction is open.</summary>
     public void Replace(int index, Annotation a)
     {
@@ -86,7 +96,7 @@ public sealed class AnnotationDocument
     /// <summary>Moves a mark one place up or down in the pile, or to its end. Returns where it is now.</summary>
     public int Reorder(int index, bool forward, bool toEnd = false)
     {
-        int to = Math.Clamp(toEnd ? forward ? Items.Count - 1 : 0 : index + (forward ? 1 : -1), 0, Math.Max(0, Items.Count - 1));
+        int to = Math.Clamp(toEnd ? forward ? Items.Count - 1 : 0 : index + (forward ? 1 : -1), Math.Min(Covers, index), Math.Max(0, Items.Count - 1));
         if (index < 0 || index >= Items.Count || to == index) return index;
         Push(Items);
         Items = Items.RemoveAt(index).Insert(to, Items[index]);
@@ -100,13 +110,16 @@ public sealed class AnnotationDocument
         Items = [];
     }
 
-    /// <summary>Moves every mark with the region below it. The history moves too, so that undo puts marks back where they belong now.</summary>
+    /// <summary>
+    /// Moves every mark with the region below it. The history moves too, so that undo puts marks back where they belong now. Erased
+    /// places stay: the picture below the region does not move.
+    /// </summary>
     public void MoveAll(float dx, float dy)
     {
         if (dx == 0 && dy == 0) return;
         // Snapshots share marks, so each one is moved once.
         var moved = new Dictionary<Annotation, Annotation>(ReferenceEqualityComparer.Instance);
-        Annotation One(Annotation a) => moved.TryGetValue(a, out var m) ? m : moved[a] = a.Translate(dx, dy);
+        Annotation One(Annotation a) => a is Annotation.Cover ? a : moved.TryGetValue(a, out var m) ? m : moved[a] = a.Translate(dx, dy);
         ImmutableList<Annotation> Move(ImmutableList<Annotation> marks) => marks.IsEmpty ? marks : [.. marks.Select(One)];
         Items = Move(Items);
         _pending = _pending is { } before ? Move(before) : null;
@@ -193,14 +206,19 @@ public sealed class AnnotationDocument
     /// </summary>
     public bool EraseFrame(Point a, Point b)
     {
-        int found = -1;
-        float size = float.MaxValue;
-        for (int i = Items.Count - 1; i >= 0; i--)
-            if (Items[i] is Annotation.Shape s && s.Encloses(a) && s.Encloses(b) && s.Box.Width * s.Box.Height < size) (found, size) = (i, s.Box.Width * s.Box.Height);
-        if (found < 0) return false;
+        if (FrameAround(a, b) is not { } found) return false;
         if (_pending is null) Push(Items);
         Items = Items.RemoveAt(found);
         return true;
+    }
+
+    public int? FrameAround(Point a, Point b)
+    {
+        int? found = null;
+        float size = float.MaxValue;
+        for (int i = Items.Count - 1; i >= 0; i--)
+            if (Items[i] is Annotation.Shape s && s.Encloses(a) && s.Encloses(b) && s.Box.Width * s.Box.Height < size) (found, size) = (i, s.Box.Width * s.Box.Height);
+        return found;
     }
 
     /// <summary>A quick move of the pointer jumps over small marks, so the way in between is probed as well.</summary>

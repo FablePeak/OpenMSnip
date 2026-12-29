@@ -75,6 +75,16 @@ public closed record Annotation
     /// <summary>Text and the frame that it needs. A line leads to its tail, when it has one.</summary>
     public sealed record Label(string Text, Rect Box, Point? Tail = null) : Annotation;
 
+    /// <summary>
+    /// A place of the picture that was erased: the way of the eraser with the color of the ground at each of its points. It lies below
+    /// every other mark, belongs to the picture and is only taken back with undo.
+    /// </summary>
+    public sealed record Cover(ImmutableArray<Point> Points, ImmutableArray<Color> Colors) : Annotation
+    {
+        public bool Equals(Cover? o) => base.Equals(o) && Points.AsSpan().SequenceEqual(o.Points.AsSpan()) && Colors.AsSpan().SequenceEqual(o.Colors.AsSpan());
+        public override int GetHashCode() => Id.GetHashCode();
+    }
+
     /// <summary>What a press with a tool begins to draw. Text has its own editor, and the eraser leaves no mark.</summary>
     public static Annotation? Begin(ToolKind tool, AnnotationStyle style, Point at, int number) => tool switch
     {
@@ -85,7 +95,7 @@ public closed record Annotation
         _ => null,
     };
 
-    public ToolKind Tool => this switch { Shape s => s.Kind, Line l => l.Kind, Freehand f => f.Kind, Step => ToolKind.Step, Label => ToolKind.Text };
+    public ToolKind Tool => this switch { Shape s => s.Kind, Line l => l.Kind, Freehand f => f.Kind, Step => ToolKind.Step, Label => ToolKind.Text, Cover => ToolKind.Eraser };
 
     /// <summary>Editable box: the shape itself, the text frame or the stroke's extent. Null for lines and steps.</summary>
     public Rect? HandleBox => this switch
@@ -93,7 +103,7 @@ public closed record Annotation
         Shape s => s.Box,
         Label l => new Rect(l.Box.X, l.Box.Y, MathF.Max(20, l.Box.Width), MathF.Max(20, l.Box.Height)),
         Freehand { Points: [_, ..] points } when Geometry.Bounds(points.AsSpan()) is var b => new Rect(b.X, b.Y, MathF.Max(8, b.Width), MathF.Max(8, b.Height)),
-        Freehand or Line or Step => null,
+        Freehand or Line or Step or Cover => null,
     };
 
     public Rect Bounds
@@ -108,6 +118,7 @@ public closed record Annotation
                 Shape s => s.Box,
                 Line l => Geometry.Bounds(Curve.Path(l), l.Kind == ToolKind.Arrow ? MathF.Max(pad, MathF.Max(12, Style.LineWidth * 4.2f) * (Style.Arrow == ArrowStyle.Open ? 0.65f : 0.5f)) : pad),
                 Freehand f => Geometry.Bounds(f.Points.AsSpan(), f.Kind == ToolKind.Highlighter ? Style.HighlighterWidth * 0.5f + 2 : pad),
+                Cover c => Geometry.Bounds(c.Points.AsSpan(), Style.EraserRadius),
                 Step { Tail: { } tail } s => Around(s.Center, Style.StepRadius + 4).Union(Around(tail, 10)),
                 Step s => Around(s.Center, Style.StepRadius + 4),
                 Label { Tail: { } tail } => HandleBox!.Value.Inflate(4, 2).Union(Around(tail, 12)),
@@ -124,6 +135,7 @@ public closed record Annotation
         Freehand f => f.Points.Length < 2,
         Step => false,
         Label l => string.IsNullOrWhiteSpace(l.Text),
+        Cover c => c.Points.IsEmpty,
     };
 
     public bool HitTest(Point p, float tolerance = 6)
@@ -138,6 +150,7 @@ public closed record Annotation
             Freehand f => Geometry.DistanceToPolyline(p, f.Points.AsSpan()) <= (f.Kind == ToolKind.Highlighter ? Style.HighlighterWidth * 0.5f + tolerance : half),
             Step s => Geometry.Distance(p, s.Center) <= Style.StepRadius + tolerance || s.Tail is { } tail && Geometry.DistanceToSegment(p, s.Center, tail) <= half,
             Label l => HandleBox!.Value.Inflate(4, 2).Contains(p) || l.Tail is { } tail && Leader.Hit(p, HandleBox!.Value, tail, tolerance),
+            Cover => false,
         };
     }
 
@@ -149,6 +162,7 @@ public closed record Annotation
             Shape s => s with { Box = s.Box.Offset(dx, dy) },
             Line l => l with { Start = Move(l.Start), End = Move(l.End), Anchors = Geometry.Map(l.Anchors, Move) },
             Freehand f => f with { Points = Geometry.Map(f.Points, Move) },
+            Cover c => c with { Points = Geometry.Map(c.Points, Move) },
             Step s => s with { Center = Move(s.Center), Tail = s.Tail is { } tail ? Move(tail) : null },
             Label l => l with { Box = l.Box.Offset(dx, dy), Tail = l.Tail is { } tail ? Move(tail) : null },
         };

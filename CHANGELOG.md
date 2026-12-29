@@ -4,6 +4,19 @@ All notable changes to OpenMSnip. The format is based on [Keep a Changelog](http
 
 ## [Unreleased]
 
+### Added
+
+- **The eraser takes away what stands in the picture itself.** Until now it only removed marks. Text, icons and other things in the screenshot are painted over with the color of the ground around them, in a capture, in the editor and on pins. Marks come first: a stroke that touches one erases only the mark. Undo brings everything back, and text recognition does not see what was erased. On photos and patterns the place stays visible, because only one color is used at each point.
+
+### Fixed
+
+- **A click beside the chosen region no longer discards it.** Whoever missed a button by a few pixels lost the region and got another one. Now only a drag beside it begins a new region, and when that drag is given up with Esc or is too small, the old region comes back.
+- After a region was discarded, a click no longer chooses a window or element from where the pointer was before.
+- The pointer stays visible beside the region while the eraser is in the hand, and a stroke of the eraser can begin there.
+- A drag ends when another window takes the mouse, instead of following the pointer without a pressed button.
+- A click on one display no longer discards a region with marks on another one.
+- A capture that is left with the right button ends when the button comes up, so that the window below does not open its menu.
+
 ## [0.4.3] - 2026-12-29
 
 ### Fixed

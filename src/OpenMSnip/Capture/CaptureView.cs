@@ -15,9 +15,9 @@ public sealed partial class CaptureView : Component, IDisposable
     /// <summary>What the pressed pointer is doing with the region, and what that needs. Null while nothing is pressed.</summary>
     closed record Drag(Point Anchor)
     {
-        /// <summary>Still a click, as long as the pointer rests.</summary>
-        public sealed record Press(Point Anchor) : Drag(Anchor);
-        public sealed record Create(Point Anchor) : Drag(Anchor);
+        /// <summary>Still a click, as long as the pointer rests. Before is the region that was there and comes back when no new one is drawn.</summary>
+        public sealed record Press(Point Anchor, Rect? Before) : Drag(Anchor);
+        public sealed record Create(Point Anchor, Rect? Before) : Drag(Anchor);
         public sealed record Move(Point Anchor, Rect Initial) : Drag(Anchor);
         public sealed record Resize(Point Anchor, Rect Initial, ResizeHandle Handle) : Drag(Anchor);
     }
@@ -29,6 +29,7 @@ public sealed partial class CaptureView : Component, IDisposable
     readonly Bitmap _shot;
     readonly AnnotationRenderer _renderer;
     readonly AnnotationInteractor _ink;
+    internal AnnotationInteractor Ink => _ink;
     readonly Ref<Element> _surface = new(), _root = new();
     readonly CancellationTokenSource _closing = new();
 
@@ -54,7 +55,7 @@ public sealed partial class CaptureView : Component, IDisposable
     {
         (_session, _display, _shot) = (session, display, shot);
         _renderer = new AnnotationRenderer(shot, display.Scale);
-        _ink = new AnnotationInteractor(Config.DefaultStyle(), Invalidate, Repaint);
+        _ink = new AnnotationInteractor(Config.DefaultStyle(), Invalidate, Repaint) { Ground = _renderer.GroundAt };
         _ink.EditingEnded += FocusCanvas;
         _ink.StyleChanged += style =>
         {
@@ -91,8 +92,8 @@ public sealed partial class CaptureView : Component, IDisposable
     public void ClearSelection()
     {
         if (_selection is null && !_hasMouse) return;
-        SetSelection(null);
         (_drag, _panel, _hasMouse, _moreMenu) = (null, Panel.None, false, false);
+        SetSelection(null);
         _ink.Reset();
         Refresh();
     }
@@ -101,6 +102,8 @@ public sealed partial class CaptureView : Component, IDisposable
     {
         _selection = r is { } v ? Snap(Geometry.Clamp(v, Bounds)) : null;
         _ink.Limit = _selection ?? default;
+        // The pointer has moved on since the elements below it were looked up.
+        if (_selection is null) UpdateSnap();
         ScanCodes();
     }
 
@@ -192,7 +195,7 @@ public sealed partial class CaptureView : Component, IDisposable
         if (_ink.BuildEditor(Point.Zero) is { } editor) children.Add(editor);
         (_barsBox, _pillsBox, _codePlaces) = (default, default, []);
         if (_translation is not null && _selection is { } translated) foreach (var part in BuildTranslation(_translation, translated)) children.Add(part);
-        else if (_selection is { } selection && _drag is null && !_ink.IsDragging && _session.Immediate is null)
+        else if (_selection is { } selection && _drag is null or Drag.Press && !_ink.IsDragging && _session.Immediate is null)
         {
             var (pills, bars) = (BuildPills(selection), BuildBars(selection));
             foreach (var code in BuildCodes(selection)) children.Add(code);
@@ -207,7 +210,7 @@ public sealed partial class CaptureView : Component, IDisposable
         return StrayCopy.Watch(new Div
         {
             Class = "root cap " + AnnotationToolbar.Tone, Ref = _root, TabIndex = 0, Children = children,
-            OnPointerDown = PointerDown, OnPointerMove = PointerMove, OnPointerUp = PointerUp, OnPointerLeave = _ => { if (_drag is null && _selection is null) { _hasMouse = false; Refresh(); } },
+            OnPointerDown = PointerDown, OnPointerMove = Moved, OnPointerUp = PointerUp, OnPointerCancel = _ => PointerLost(), OnPointerLeave = _ => { if (_drag is null && _selection is null) { _hasMouse = false; Refresh(); } },
             OnWheel = Wheel, OnKeyDown = KeyDown, OnKeyUp = KeyUp,
         });
     }

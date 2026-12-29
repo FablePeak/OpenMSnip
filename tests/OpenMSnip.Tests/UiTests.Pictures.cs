@@ -133,6 +133,7 @@ public static partial class UiTests
     sealed class EditorTest(HeadlessWindow window, EditorView view)
     {
         public HeadlessWindow Window => window;
+        public EditorView View => view;
         public ZoomStage Stage => view.Stage;
         public List<EditedPicture?> Results { get; } = [];
         /// <summary>The place of a pixel of the picture in the window.</summary>
@@ -188,6 +189,21 @@ public static partial class UiTests
             done = await t.Finish();
             Equal(s_ink, done.Sample(200, 3200)); Equal(s_ink, done.Sample(300, 3150)); Equal(new Rgb(255, 255, 255), done.Sample(200, 3100)); Equal(tall.Size, done.Size);
             CloseAll();
+        });
+        await TestAsync("ui pictures: the eraser of the editor and of a pin takes away what stands in the picture", async () =>
+        {
+            var width = App.Config.LineWidth; App.Config.LineWidth = 8;
+            using var picture = Pixels.Render(new PixelSize(620, 300), 1, dc => TextRendering.Layout("some words to erase", 16, Color.Black).Paint(dc, new Point(100, 100)), Color.Parse("#ffe9b0"));
+            static int Dark(Bitmap b) => Enumerable.Range(0, b.Width).Sum(x => Enumerable.Range(0, b.Height).Count(y => b.Sample(x, y).Luma < 120));
+            True(Dark(picture) > 100); var t = await OpenEditor(picture);
+            await Push(t.Window, "Eraser"); await Drag(t.Window, t.At(80, 111), t.At(320, 111)); Save(t.Window, "editor-eraser");
+            var done = await t.Finish(); Equal(0, Dark(done)); Equal(picture.Sample(5, 5), done.Sample(150, 111)); CloseAll();
+            await OnDesk(async () =>
+            {
+                var pin = App.Controller.Pins.Pin(picture.Clone(), 1, new PixelRect(300, 200, 620, 300)); await Frames(200); await Click(PinWindow, new Point(40, 40));
+                await Stroke(PinWindow, PhysicalKey.KeyE); await Push(PinTools, "Eraser"); await Haul(PinWindow, (380, 311), (620, 311)); Save(PinWindow, "pin-eraser"); await Push(PinTools, "Done"); await Frames(100); Equal(0, Dark(pin.Content.Image));
+            });
+            App.Config.LineWidth = width;
         });
         await TestAsync("ui pictures: the editor crops, turns and flips, and takes each step back", async () =>
         {

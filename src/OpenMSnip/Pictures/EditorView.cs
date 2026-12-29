@@ -35,6 +35,7 @@ public sealed class EditorView : Component, IPictureHost
     readonly PictureSurface _surface;
     readonly ZoomBar _zoom;
     readonly AnnotationInteractor _ink;
+    internal AnnotationInteractor Ink => _ink;
     readonly ClickCounter _clicks = new();
     /// <summary>The pictures before each crop, turn and flip, with the marks they had.</summary>
     readonly List<(Bitmap Base, IReadOnlyList<Annotation> Marks)> _steps = [];
@@ -52,7 +53,7 @@ public sealed class EditorView : Component, IPictureHost
         _surface.Moved += () => _crop?.Refresh();
         _zoom = new ZoomBar(_surface);
         _renderer = new AnnotationRenderer(_base, request.Scale);
-        _ink = new AnnotationInteractor(App.Config.DefaultStyle(), () => { Invalidate(); _surface.Refresh(); }, _surface.Repaint);
+        _ink = new AnnotationInteractor(App.Config.DefaultStyle(), () => { Invalidate(); _surface.Refresh(); }, _surface.Repaint) { Ground = (p, radius) => _renderer.GroundAt(p, radius) };
         _ink.EditingEnded += Focus;
         SetPicture(request.Image, request.Marks);
         _ink.ToggleTool(ToolKind.Arrow);

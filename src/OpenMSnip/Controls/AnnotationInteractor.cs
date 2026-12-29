@@ -18,8 +18,8 @@ public sealed class AnnotationInteractor
         public sealed record Draw(Annotation Mark) : Drag;
         public sealed record Move(Annotation Original) : Drag;
         public sealed record Handle(Grip Which, Annotation Original) : Drag;
-        /// <summary>Touched says whether something was erased since the press.</summary>
-        public sealed record Erase(bool Touched) : Drag;
+        /// <summary>Touched says whether a mark was erased since the press. Until then the picture itself is, where that is wanted.</summary>
+        public sealed record Erase(bool Touched, Annotation.Cover? Cover = null) : Drag;
     }
 
     /// <summary>A text that is being typed. With a tail, a line leads there; with an end, the text stays where the drag for that line ended while it grows.</summary>
@@ -46,6 +46,8 @@ public sealed class AnnotationInteractor
     public Annotation? Draft => (_drag as Drag.Draw)?.Mark;
     public TextEdit? Editing { get; private set; }
     public Rect Limit { get; set; }
+    /// <summary>The color of the picture around a point. With it, the eraser also takes away what stands in the picture.</summary>
+    public Func<Point, float, Color>? Ground { get; init; }
     public Point Pointer { get; private set; }
     public bool IsDragging => _drag is not null;
     public event Action<AnnotationStyle>? StyleChanged;
@@ -149,8 +151,11 @@ public sealed class AnnotationInteractor
     /// <summary>The handle of the selected mark at a point.</summary>
     public Grip? HandleAt(Point p) => Editing is null ? SelectedItem?.HitHandle(p) : null;
 
-    /// <summary>Starts a drawing or editing action. Returns false when the point belongs to the host.</summary>
-    public bool PointerDown(Point p, KeyModifiers modifiers, int clicks)
+    /// <summary>
+    /// Starts a drawing or editing action. Returns false when the point belongs to the host. With beside, a stroke of the eraser can
+    /// begin outside of the limit.
+    /// </summary>
+    public bool PointerDown(Point p, KeyModifiers modifiers, int clicks, bool beside = false)
     {
         Pointer = _anchor = _last = p;
         (_moved, _hover, _hoverHandle) = (false, null, null);
@@ -178,17 +183,35 @@ public sealed class AnnotationInteractor
             return true;
         }
         if (Selected is not null) { Selected = null; Changed(); if (Tool is null) return false; }
-        if (Tool is not { } tool || !Limit.Contains(p)) return false;
+        if (Tool is not { } tool || !Limit.Contains(p) && !(beside && tool == ToolKind.Eraser)) return false;
         // A click places a text, and a drag pulls a line from the thing that it is about.
         if (tool == ToolKind.Text) _drag = new Drag.Draw(new Annotation.Label("", new Rect(p.X, p.Y, 0, 0)) { Style = Style });
         else if (Annotation.Begin(tool, Style, p, Doc.NextStepNumber()) is { } mark) _drag = new Drag.Draw(mark);
         else
         {
             Doc.Begin();
-            _drag = new Drag.Erase(Doc.Erase(p, p, Style.EraserRadius));
+            bool touched = Doc.Erase(p, p, Style.EraserRadius);
+            // In a frame that was drawn, the frame is meant.
+            _drag = new Drag.Erase(touched, !touched && Ground is not null && Doc.FrameAround(p, p) is null ? Covered(new([], []) { Style = Style }, p) : null);
         }
         _repaint();
         return true;
+    }
+
+    /// <summary>The erased place with the way to a point. In between, the ground can change.</summary>
+    Annotation.Cover Covered(Annotation.Cover cover, Point p)
+    {
+        float radius = cover.Style.EraserRadius;
+        var from = cover.Points is [.., var last] ? last : p;
+        int steps = Math.Max(1, (int)MathF.Ceiling(Geometry.Distance(from, p) / MathF.Max(2, radius / 3)));
+        var (points, colors) = (cover.Points.ToBuilder(), cover.Colors.ToBuilder());
+        for (int i = 1; i <= steps; i++)
+        {
+            var at = new Point(from.X + (p.X - from.X) * i / steps, from.Y + (p.Y - from.Y) * i / steps);
+            points.Add(at);
+            colors.Add(Ground!(at, radius));
+        }
+        return cover with { Points = points.ToImmutable(), Colors = colors.ToImmutable() };
     }
 
     public void PointerMove(Point p, KeyModifiers modifiers)
@@ -208,7 +231,7 @@ public sealed class AnnotationInteractor
                     Annotation.Shape s => s with { Box = Geometry.Normalized(_anchor, shift ? Geometry.SquareEnd(_anchor, p) : p) },
                     Annotation.Label l when Geometry.Distance(_anchor, p) < Leader.MinDrag => l with { Tail = null },
                     Annotation.Label l when (shift ? Geometry.AngleSnappedEnd(_anchor, p) : p) is var end && Leader.EmptySize(l.Style) is var size => l with { Tail = _anchor, Box = new Rect(Leader.Place(_anchor, end, size, Limit), size) },
-                    Annotation.Label => mark,
+                    Annotation.Label or Annotation.Cover => mark,
                 });
                 _end = shift && mark is Annotation.Label ? Geometry.AngleSnappedEnd(_anchor, p) : p;
                 _repaint();
@@ -228,8 +251,10 @@ public sealed class AnnotationInteractor
                 Doc.Replace(i, Fitted(o.Resize(handle, Geometry.Clamp(p, Limit), shift)));
                 _repaint();
                 break;
-            case Drag.Erase:
+            case Drag.Erase { Cover: var cover }:
+                // Marks come first: a stroke that reaches one was meant for it, and leaves the picture as it is.
                 if (Doc.Erase(_last, p, Style.EraserRadius)) (_drag, Selected) = (new Drag.Erase(true), null);
+                else if (cover is not null && Geometry.Distance(cover.Points[^1], p) >= 1) _drag = new Drag.Erase(false, Covered(cover, p));
                 _repaint();
                 break;
             default: Hover(p, modifiers.Has(KeyModifiers.Control)); if (Tool == ToolKind.Eraser) _repaint(); break;
@@ -278,8 +303,9 @@ public sealed class AnnotationInteractor
                 else if (Doc.HitMoveIndex(_last, null, null, true) is { } hit) Selected = hit;
                 else used = false;
                 break;
-            case Drag.Erase { Touched: var touched }:
-                if (!touched) Doc.EraseFrame(_anchor, _last);
+            case Drag.Erase { Touched: var touched, Cover: var cover }:
+                if (cover is not null) { if (cover.Bounds.Intersects(Limit)) Doc.AddCover(cover); }
+                else if (!touched) Doc.EraseFrame(_anchor, _last);
                 Doc.Commit();
                 break;
             case Drag.Move or Drag.Handle: Doc.Commit(); break;
@@ -484,6 +510,7 @@ public sealed class AnnotationInteractor
         IReadOnlyCollection<Annotation> items = Doc.Items;
         if (Editing?.Index is { } hidden && hidden < Doc.Items.Count) items = Doc.Items.RemoveAt(hidden);
         else if (Draft is { } draft) items = Doc.Items.Add(draft);
+        else if (_drag is Drag.Erase { Cover: { } erased }) items = Doc.Items.Add(erased);
         renderer.Draw(dc, items, area);
         if (Editing is { Tail: { } tail } edit) AnnotationRenderer.DrawLeader(dc, EditedBox(edit), tail, Style);
         if (Editing is null && _drag is null && _hover is { } h && h != Selected && h < Doc.Items.Count) PaintHover(dc, Doc.Items[h]);
@@ -550,6 +577,7 @@ public sealed class AnnotationInteractor
                 _ => "pointer",
             };
         if (Tool != ToolKind.Eraser && Doc.HitMoveIndex(p, Selected, Tool, false) is not null) return "move";
-        return Tool switch { null => "", ToolKind.Text => "text", ToolKind.Eraser => "none", _ => "crosshair" };
+        // The circle of the eraser is only drawn on the picture, so the pointer has to show outside of it.
+        return Tool switch { null => "", ToolKind.Text => "text", ToolKind.Eraser => Limit.Contains(p) ? "none" : "", _ => "crosshair" };
     }
 }

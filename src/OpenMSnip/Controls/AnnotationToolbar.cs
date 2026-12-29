@@ -19,6 +19,8 @@ public static class AnnotationToolbar
         [ToolKind.Text], [ToolKind.Step], [ToolKind.Mosaic, ToolKind.Blur], [ToolKind.Eraser],
     ];
     static readonly ToolKind[] s_last = [.. s_groups.Select(g => g[0])];
+    /// <summary>Every button shows its first tool again, as after the start.</summary>
+    internal static void ForgetLast() { for (int g = 0; g < s_groups.Length; g++) s_last[g] = s_groups[g][0]; }
 
     public static string Icon(ToolKind tool) => tool switch
     {
@@ -140,9 +142,9 @@ public static class AnnotationToolbar
         if (ink.Editing is null && ink.Selected is not null)
         {
             Separate();
-            if (ink.Items.Count > 1)
+            if (ink.Items.Count - ink.Doc.Covers > 1)
             {
-                row.Add(Ui.IconButton("layer-down", L.T("Behind the next mark. With Shift: behind all") + " (Ctrl+[)", e => ink.Reorder(false, e.Modifiers.Has(KeyModifiers.Shift)), enabled: ink.Selected > 0, hover: hover));
+                row.Add(Ui.IconButton("layer-down", L.T("Behind the next mark. With Shift: behind all") + " (Ctrl+[)", e => ink.Reorder(false, e.Modifiers.Has(KeyModifiers.Shift)), enabled: ink.Selected > ink.Doc.Covers, hover: hover));
                 row.Add(Ui.IconButton("layer-up", L.T("In front of the next mark. With Shift: in front of all") + " (Ctrl+])", e => ink.Reorder(true, e.Modifiers.Has(KeyModifiers.Shift)), enabled: ink.Selected < ink.Items.Count - 1, hover: hover));
             }
             row.Add(Ui.IconButton("copy", L.T("Duplicate this mark") + " (Ctrl+D)", _ => ink.DuplicateSelected(), hover: hover));

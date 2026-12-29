@@ -31,7 +31,7 @@ public sealed class RecordingInk
     static bool Accidental(Annotation a) => a switch
     {
         Annotation.Step => false, Annotation.Label l => string.IsNullOrWhiteSpace(l.Text), Annotation.Freehand f => f.Points.Length < 2,
-        Annotation.Line l => Geometry.Distance(l.Start, l.End) < 6, Annotation.Shape s => s.Box.Width < 6 || s.Box.Height < 6,
+        Annotation.Line l => Geometry.Distance(l.Start, l.End) < 6, Annotation.Shape s => s.Box.Width < 6 || s.Box.Height < 6, Annotation.Cover => true,
     };
 
     public bool Add(Annotation shape, bool fades, long now)

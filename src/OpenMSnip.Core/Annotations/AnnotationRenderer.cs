@@ -20,10 +20,44 @@ public sealed partial class AnnotationRenderer(Bitmap source, float scale) : IDi
     {
         dc.Save();
         dc.ClipRect(area);
+        // Erased places are part of the picture, so lights and their shade lie above them.
+        DrawCovers(dc, items);
         if (items.Any(IsLight)) DrawSpotlightMask(dc, area, items);
-        foreach (var item in items) DrawOne(dc, item);
+        foreach (var item in items)
+        {
+            if (item is Annotation.Cover) continue;
+            DrawOne(dc, item);
+            // These two show the picture again, and what was erased must not come back with it.
+            if (item is not Annotation.Shape { Kind: ToolKind.Mosaic or ToolKind.Blur, Box: var box }) continue;
+            dc.Save();
+            dc.ClipRect(box);
+            DrawCovers(dc, items);
+            dc.Restore();
+        }
         dc.Restore();
     }
+
+    static void DrawCovers(DrawingContext dc, IReadOnlyCollection<Annotation> items) { foreach (var item in items) if (item is Annotation.Cover cover) DrawCover(dc, cover); }
+
+    static void DrawCover(DrawingContext dc, Annotation.Cover cover)
+    {
+        var points = cover.Points.AsSpan();
+        var colors = cover.Colors.AsSpan();
+        float radius = cover.Style.EraserRadius;
+        var stroke = new Stroke(radius * 2, StrokeCap.Round, StrokeJoin.Round);
+        for (int from = 0, to; from < points.Length; from = to)
+        {
+            for (to = from + 1; to < points.Length && colors[to] == colors[from];) to++;
+            dc.FillCircle(points[from], radius, colors[from]);
+            if (to - from < 2) continue;
+            var path = new PathBuilder().MoveTo(points[from]);
+            for (int i = from + 1; i < to; i++) path.LineTo(points[i]);
+            dc.StrokePath(path.ToPath(), colors[from], stroke);
+        }
+    }
+
+    /// <summary>The color of the ground around a point, which what stands on it is erased with.</summary>
+    public Color GroundAt(Point p, float radius) => source.Ground((int)(p.X * scale), (int)(p.Y * scale), (int)(MathF.Max(24, radius * 1.5f) * scale)).ToColor();
 
     static bool IsLight(Annotation a) => a is Annotation.Shape { Kind: ToolKind.Spotlight, IsTrivial: false };
 
@@ -54,6 +88,7 @@ public sealed partial class AnnotationRenderer(Bitmap source, float scale) : IDi
                     default: DrawShape(dc, a, VectorPath.FromRoundRect(new RoundRect(box, 3))); break;
                 }
                 break;
+            case Annotation.Cover c: DrawCover(dc, c); break;
             case Annotation.Line l: DrawLine(dc, l); break;
             case Annotation.Freehand { Kind: ToolKind.Highlighter } f: DrawHighlighter(dc, f); break;
             case Annotation.Freehand f: DrawStroke(dc, f.Points.AsSpan(), color, stroke); break;

@@ -287,6 +287,23 @@ public static partial class LiveTests
             Equal(0.0, Difference(expected, image, ignore: Near), "pixels outside of the mark");
             True(Difference(expected, image, ignore: (x, y) => !Near(x, y)) > 0.02, "the rectangle is visible");
         });
+        await Live("live: the eraser takes a text of the screen away, and a click beside the region changes nothing", async () =>
+        {
+            await Target.Set();
+            using var expected = ScreenCapture.Capture(region);
+            uint before = Win32.GetClipboardSequenceNumber();
+            nint overlay = await Select(GlobalAction.Capture, region);
+            await PostDrag(overlay, new PixelRect(region.Right + 40, region.Bottom + 60, 0, 0)); await PostDrag(overlay, new PixelRect(region.Right + 40, region.Y + 100, 0, 0));
+            await PostKey(overlay, 'E');
+            float s = Displays.At(region.X, region.Y).Scale;
+            // The first line of the window is at 16, and the region begins at 12. The brush is thinner than a line of large text, so it goes there three times.
+            for (int y = 8; y <= 24; y += 8) await PostDrag(overlay, new PixelRect(region.X + (int)(24 * s), region.Y + (int)(y * s), (int)(330 * s), 0));
+            await PostKey(overlay, 13);
+            using var image = await ClipboardImage(before);
+            Keep(image, "eraser"); Equal(region.Width, image.Width); Equal(region.Height, image.Height);
+            int Dark(Bitmap b, int y0, int y1) { int n = 0; for (int y = (int)(y0 * s); y < (int)(y1 * s); y++) for (int x = (int)(32 * s); x < b.Width; x++) if (b.Sample(x, y).Luma < 120) n++; return n; }
+            True(Dark(expected, 4, 28) > 300, "there is a text"); Equal(0, Dark(image, 4, 28), "it is gone"); Equal(Dark(expected, 70, 380), Dark(image, 70, 380), "the others are there");
+        });
         await Live("live: later overlays open quickly", async () =>
         {
             var clock = Stopwatch.StartNew();
@@ -455,7 +472,7 @@ public static partial class LiveTests
 
     static bool s_movedMouse;
 
-    static unsafe void Mouse(uint flags) { var i = new Win32.INPUT(); i.u.mi.dwFlags = flags; Win32.SendInput(1, &i, sizeof(Win32.INPUT)); }
+    static unsafe uint Mouse(uint flags) { var i = new Win32.INPUT(); i.u.mi.dwFlags = flags; return Win32.SendInput(1, &i, sizeof(Win32.INPUT)); }
 
     /// <summary>The program and the class of a window. Its title may be private.</summary>
     static string Kind(nint window)
@@ -472,9 +489,12 @@ public static partial class LiveTests
         s_placed = null;
         MoveTo(from.X, from.Y); Thread.Sleep(150);
         MoveTo(from.X, from.Y);
-        Mouse(2); Thread.Sleep(120);
+        bool right = GetAsyncKeyState(2) < 0;
+        uint taken = Mouse(2); Thread.Sleep(120);
         try
         {
+            // Otherwise a test would only fail much later, and look like a fault of the program.
+            True(GetAsyncKeyState(1) < 0, $"Windows does not press the button: taken {taken}, the right button is {(right ? "held" : "free")}, below the pointer is {Kind(WindowAt(from))}");
             for (int i = 1; i <= 25; i++) { MoveTo(from.X + (to.X - from.X) * i / 25, from.Y + (to.Y - from.Y) * i / 25); Mouse(1); Thread.Sleep(16); }
             Thread.Sleep(250);
             MoveTo(to.X, to.Y);
@@ -496,6 +516,7 @@ public static partial class LiveTests
     // ---- native ----
 
     [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize, dwTime; }
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint FindWindowExW(nint parent, nint after, string? type, string? title);
     [DllImport("user32.dll")] static extern bool PostMessageW(nint window, uint message, nint w, nint l);

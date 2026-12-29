@@ -492,6 +492,118 @@ public static partial class UiTests
             Export(page, "seen-page");
         });
 
+        await TestAsync("ui capture: a click beside the region changes nothing, and only a drag there begins a new one", async () =>
+        {
+            Point beside = new(1000, 300), below = new(480, 398), far = new(60, 640);
+            foreach (var at in new[] { beside, below, far })
+                Equal(s_region, (await After(async w => { await Click(w, at); True(Has(w, "Copy to clipboard"), "the tools stay"); await Stroke(w, PhysicalKey.Enter); }))!.Region, $"a click at {at}");
+            Equal(new PixelRect(900, 200, 200, 100), (await After(async w => { await Drag(w, new Point(900, 200), new Point(1100, 300)); await Stroke(w, PhysicalKey.Enter); }))!.Region, "a drag");
+            // A drag that leaves nothing, or that Esc ends, gives the region back.
+            Equal(s_region, (await After(async w => { await Drag(w, new Point(900, 200), new Point(940, 201)); await Stroke(w, PhysicalKey.Enter); }))!.Region, "a flat drag");
+            Equal(s_region, (await After(async w =>
+            {
+                Pointer(w, RawPointerEventType.Move, beside); Pointer(w, RawPointerEventType.Down, beside, PointerButtons.Left, PointerButtons.Left); Pointer(w, RawPointerEventType.Move, new Point(1100, 400), PointerButtons.None, PointerButtons.Left); await Frames();
+                await Stroke(w, PhysicalKey.Escape); Pointer(w, RawPointerEventType.Up, new Point(1100, 400), PointerButtons.Left); await Frames(); await Stroke(w, PhysicalKey.Enter);
+            }))!.Region, "Esc during the drag");
+            // After Esc the element below the pointer is meant, not the one where the last region began.
+            Equal(new PixelRect(850, 160, 330, 260), (await After(async w => { Pointer(w, RawPointerEventType.Move, beside); await Stroke(w, PhysicalKey.Escape); await Stroke(w, PhysicalKey.Enter); }))!.Region, "the window below the pointer");
+        });
+
+        await TestAsync("ui capture: a drag ends when another window takes the mouse", async () =>
+        {
+            Equal(new PixelRect(200, 150, 100, 100), (await After(async w =>
+            {
+                Pointer(w, RawPointerEventType.Move, s_from); Pointer(w, RawPointerEventType.Down, s_from, PointerButtons.Left, PointerButtons.Left); Pointer(w, RawPointerEventType.Move, new Point(250, 200), PointerButtons.None, PointerButtons.Left); Pointer(w, RawPointerEventType.Move, new Point(300, 250), PointerButtons.None, PointerButtons.Left); await Frames();
+                // The button came up elsewhere, so the next move is one without it.
+                Pointer(w, RawPointerEventType.Move, new Point(600, 500)); Pointer(w, RawPointerEventType.Move, new Point(700, 520)); await Frames(); True(Has(w, "Copy to clipboard"), "the tools are there"); await Stroke(w, PhysicalKey.Enter);
+            }, select: false))!.Region);
+        });
+
+        await TestAsync("ui capture: a right click leaves when the button comes up, so that no other window gets a part of it", async () =>
+        {
+            await After(async w =>
+            {
+                var at = new Point(1000, 300);
+                Pointer(w, RawPointerEventType.Move, at); Pointer(w, RawPointerEventType.Down, at, PointerButtons.Right, PointerButtons.Right); Pointer(w, RawPointerEventType.Move, new Point(1002, 301), PointerButtons.None, PointerButtons.Right); await Frames();
+                True(CaptureSession.IsActive, "the button is still down"); Pointer(w, RawPointerEventType.Up, at, PointerButtons.Right); await Frames(); True(!CaptureSession.IsActive, "it is up");
+            }, select: false);
+        });
+
+        await TestAsync("ui capture: a click on another display discards no marks", async () =>
+        {
+            s_platform.DefaultScale = 1; CaptureResult? result = null;
+            var places = new[] { new PixelRect(0, 0, 1280, 720), new PixelRect(1280, 0, 1280, 720) };
+            CaptureSession.Start(null, r => result = r, [.. places.Select((p, i) => (new Display(i + 1, "test", p, p, 1, i == 0), Desktop(1280, 720)))], s_windows); await Frames(150);
+            var (first, second) = (s_platform.Windows[^2], s_platform.Windows[^1]);
+            await Drag(first, s_from, s_to); await Stroke(first, PhysicalKey.KeyR); await Drag(first, new Point(230, 180), new Point(300, 220));
+            await Click(second, new Point(600, 400)); await Drag(second, new Point(300, 300), new Point(500, 400));
+            True(Has(first, "Copy to clipboard") && !Has(second, "Copy to clipboard"), "the region is where it was"); await Stroke(first, PhysicalKey.Enter);
+            Equal((s_region, 1), (result!.Region, result.Items.Count));
+            // Without marks the region goes to the display where something is chosen.
+            CaptureSession.Start(null, r => result = r, [.. places.Select((p, i) => (new Display(i + 1, "test", p, p, 1, i == 0), Desktop(1280, 720)))], s_windows); await Frames(150);
+            (first, second) = (s_platform.Windows[^2], s_platform.Windows[^1]);
+            await Drag(first, s_from, s_to); await Drag(second, new Point(300, 300), new Point(500, 400)); True(!Has(first, "Copy to clipboard")); await Stroke(second, PhysicalKey.Enter);
+            Equal(new PixelRect(1580, 300, 200, 100), result.Region);
+        });
+
+        await TestAsync("ui capture: the eraser takes away what stands in the picture itself, with the color of the ground", async () =>
+        {
+            var width = App.Config.LineWidth; App.Config.LineWidth = 6;
+            static int Dark(Bitmap b, int y0, int y1) => Enumerable.Range(0, b.Width).Sum(x => Enumerable.Range(y0, y1 - y0).Count(y => b.Sample(x, y).Luma < 120));
+            // The region is (200, 150, 300, 200), and its second line of text is at 166 on the display.
+            Task Line(HeadlessWindow w) => Drag(w, new Point(185, 176), new Point(515, 176));
+            var r = (await After(async w =>
+            {
+                await Push(w, "Eraser");
+                Pointer(w, RawPointerEventType.Move, new Point(205, 176)); Pointer(w, RawPointerEventType.Down, new Point(205, 176), PointerButtons.Left, PointerButtons.Left); Pointer(w, RawPointerEventType.Move, new Point(400, 176), PointerButtons.None, PointerButtons.Left); await Frames();
+                Save(w, "eraser-picture"); Equal(new Rgb(255, 255, 255), w.Framebuffer!.Sample(300, 176), "shown while the button is still down");
+                Pointer(w, RawPointerEventType.Up, new Point(400, 176), PointerButtons.Left); await Frames(); await Line(w); await Stroke(w, PhysicalKey.Enter);
+            }))!;
+            var (plain, done) = (r.Shot.Crop(r.Region), r.Render());
+            True(Dark(plain, 14, 38) > 100, "there is a text"); Equal(0, Dark(done, 14, 38), "it is gone"); Equal(new Rgb(255, 255, 255), done.Sample(150, 26)); Equal(Dark(plain, 46, 70), Dark(done, 46, 70), "the next line stays");
+            r = (await After(async w => { await Push(w, "Eraser"); await Line(w); await Stroke(w, PhysicalKey.KeyZ, Ctrl); await Stroke(w, PhysicalKey.Enter); }))!; Equal((0, Dark(plain, 14, 38)), (r.Items.Count, Dark(r.Render(), 14, 38)), "taken back");
+            r = (await After(async w => { await Push(w, "Eraser"); await Line(w); await Push(w, "Recognize text"); }))!; Equal(0, Dark(r.RenderPlain(), 14, 38), "text recognition does not see it");
+            // Marks lie above an erased place, whichever came first, and hiding a place does not bring back what was erased.
+            r = (await After(async w => { await Push(w, "Mosaic"); await Drag(w, new Point(205, 300), new Point(480, 345)); await Push(w, "Eraser"); await Drag(w, new Point(210, 210), new Point(480, 210)); await Push(w, "Mosaic"); await Drag(w, new Point(205, 195), new Point(480, 225)); await Stroke(w, PhysicalKey.Enter); }))!;
+            Equal("True False False", string.Join(" ", r.Items.Select(i => i is Annotation.Cover))); Equal(new Rgb(255, 255, 255), r.Render().Sample(150, 60), "still erased below a mosaic");
+            // The picture does not move with the region, so an erased place does not either.
+            r = (await After(async w => { await Push(w, "Eraser"); await Line(w); await Push(w, "Eraser"); await Drag(w, new Point(400, 300), new Point(420, 310)); await Stroke(w, PhysicalKey.Enter); }))!;
+            Equal((new PixelRect(220, 160, 300, 200), 0), (r.Region, Dark(r.Render().Crop(new PixelRect(0, 0, 280, 28)), 4, 28)));
+            // On a dark ground.
+            r = (await After(async w => { await Drag(w, new Point(860, 170), new Point(1100, 300)); await Push(w, "Eraser"); await Drag(w, new Point(870, 201), new Point(1010, 201)); await Stroke(w, PhysicalKey.Enter); }, select: false))!;
+            plain = r.Shot.Crop(r.Region); done = r.Render(); static int Light(Bitmap b) => Enumerable.Range(0, b.Width).Sum(x => Enumerable.Range(0, b.Height).Count(y => b.Sample(x, y).Luma > 120));
+            True(Light(plain) > 100); Equal(0, Light(done)); Equal(plain.Sample(5, 100), done.Sample(60, 31));
+            App.Config.LineWidth = width;
+        });
+
+        static async Task<int> Left(Func<HeadlessWindow, Task> draw, Func<HeadlessWindow, Task> erase) => (await After(async w => { await draw(w); await Push(w, "Eraser"); await erase(w); await Stroke(w, PhysicalKey.Enter); }))!.Items.Count;
+        await TestAsync("ui capture: the eraser is always visible and takes texts", async () =>
+        {
+            static bool Hidden(HeadlessWindow w) => Tree(w).First(e => e.HasClass("cap-surface")).HasClass("at-none");
+            await After(async w =>
+            {
+                await Stroke(w, PhysicalKey.KeyE); Pointer(w, RawPointerEventType.Move, new Point(300, 250)); await Frames(); True(Hidden(w), "a circle stands for the pointer in the region");
+                Pointer(w, RawPointerEventType.Move, new Point(900, 600)); await Frames(); True(!Hidden(w), "the pointer is visible outside of it");
+            });
+            async Task Typed(HeadlessWindow w) { await Push(w, "Text ("); await Click(w, new Point(250, 200)); await Frames(100); w.TypeText("abc"); await Frames(); }
+            Equal(0, await Left(Typed, w => Click(w, new Point(262, 212))), "a text that was still being typed");
+            Equal(0, await Left(async w => { await Typed(w); await Stroke(w, PhysicalKey.Enter); }, w => Drag(w, new Point(240, 190), new Point(300, 220))), "a text");
+        });
+        foreach (float thick in new[] { 2f, 10f })
+            await TestAsync($"ui capture: the eraser takes marks with a line of {thick}, also from outside of the region", async () =>
+            {
+                var width = App.Config.LineWidth;
+                foreach (var tool in new[] { ToolKind.Rect, ToolKind.Ellipse, ToolKind.Spotlight, ToolKind.Arrow, ToolKind.Mosaic })
+                {
+                    App.Config.LineWidth = thick;
+                    Task Mark(HeadlessWindow w) { return Draw(); async Task Draw() { await Stroke(w, tool == ToolKind.Spotlight ? PhysicalKey.Digit1 : PhysicalKey.Digit0 + (ushort)tool); if (tool == ToolKind.Spotlight) await Push(w, "Spotlight"); await Drag(w, new Point(260, 190), new Point(400, 300)); } }
+                    Equal(0, await Left(Mark, w => Click(w, new Point(330, 245))), $"{tool} with {thick}, a click");
+                    Equal(0, await Left(Mark, w => Drag(w, new Point(210, 245), new Point(480, 245))), $"{tool} with {thick}, across");
+                    Equal(0, await Left(Mark, w => Drag(w, new Point(150, 245), new Point(480, 245))), $"{tool} with {thick}, from outside of the region");
+                }
+                App.Config.LineWidth = width;
+            });
+
         await TestAsync("ui capture: the menu of the upper bar has what else only keys would do", async () =>
         {
             var saved = App.Config.ShowShortcutTips;

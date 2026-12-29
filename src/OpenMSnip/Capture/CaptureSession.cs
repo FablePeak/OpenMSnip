@@ -202,6 +202,13 @@ public sealed class CaptureSession
             if (view != owner) view.ClearSelection(); else window.ForceForeground();
     }
 
+    /// <summary>Whether there are marks on another display, which a click on this one must not discard.</summary>
+    internal bool HasMarksBeside(CaptureView view)
+    {
+        foreach (var (_, other) in _overlays) if (other != view && other.HasMarks) return true;
+        return false;
+    }
+
     public void Complete(CaptureResult result)
     {
         LastRegion = s_lastOn[result.Display.Handle] = result.Region;

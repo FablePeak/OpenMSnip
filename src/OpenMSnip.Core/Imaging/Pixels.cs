@@ -24,6 +24,43 @@ public static class Pixels
         return b.Format == PixelFormat.Bgra8888 ? new Rgb(p[2], p[1], p[0]) : new Rgb(p[0], p[1], p[2]);
     }
 
+    /// <summary>
+    /// The color that most of the surroundings of a pixel have: the ground below text and drawings. In a photo, where hardly two
+    /// pixels are the same, it is the average of the most frequent shades.
+    /// </summary>
+    public static Rgb Ground(this Bitmap b, int x, int y, int radius)
+    {
+        const int grid = 28;
+        var r = ClampTo(new PixelRect(x - radius, y - radius, radius * 2 + 1, radius * 2 + 1), b);
+        if (r.Width < 1 || r.Height < 1) return b.Sample(Math.Clamp(x, 0, b.Width - 1), Math.Clamp(y, 0, b.Height - 1));
+        int columns = Math.Min(grid, r.Width), rows = Math.Min(grid, r.Height), count = 0;
+        Span<int> colors = stackalloc int[grid * grid];
+        for (int gy = 0; gy < rows; gy++)
+            for (int gx = 0; gx < columns; gx++)
+            {
+                var c = b.Sample(r.X + r.Width * (2 * gx + 1) / (2 * columns), r.Y + r.Height * (2 * gy + 1) / (2 * rows));
+                colors[count++] = c.R << 16 | c.G << 8 | c.B;
+            }
+        colors = colors[..count];
+        colors.Sort();
+        int best = 0, length = 0;
+        for (int from = 0, to; from < count; from = to)
+        {
+            for (to = from + 1; to < count && colors[to] == colors[from];) to++;
+            if (to - from > length) (best, length) = (colors[from], to - from);
+        }
+        if (length * 5 >= count) return new Rgb((byte)(best >> 16), (byte)(best >> 8), (byte)best);
+        static int Shade(int c) => (c >> 21 & 7) << 6 | (c >> 13 & 7) << 3 | (c >> 5 & 7);
+        Span<int> shades = stackalloc int[512];
+        shades.Clear();
+        foreach (int c in colors) shades[Shade(c)]++;
+        int most = 0;
+        for (int i = 1; i < shades.Length; i++) if (shades[i] > shades[most]) most = i;
+        int red = 0, green = 0, blue = 0, n = shades[most];
+        foreach (int c in colors) if (Shade(c) == most) { red += c >> 16; green += c >> 8 & 255; blue += c & 255; }
+        return new Rgb((byte)(red / n), (byte)(green / n), (byte)(blue / n));
+    }
+
     public static PixelRect ClampTo(PixelRect r, Bitmap b)
     {
         int x0 = Math.Clamp(r.X, 0, b.Width), y0 = Math.Clamp(r.Y, 0, b.Height);

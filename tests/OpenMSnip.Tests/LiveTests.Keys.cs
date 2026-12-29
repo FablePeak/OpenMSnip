@@ -1,4 +1,5 @@
 using AwAUI;
+using AwAUI.Graphics;
 using AwAUI.Platform;
 
 using OpenMSnip.Capture;
@@ -52,7 +53,7 @@ public static partial class LiveTests
     /// <summary>Keys go to whoever is in front, so nothing is pressed while that is another program.</summary>
     static async Task PressIn(nint window, params ushort[] keys)
     {
-        True(Win32.GetForegroundWindow() == window, "another window is in front");
+        True(Win32.GetForegroundWindow() == window, "another window is in front: " + Kind(Win32.GetForegroundWindow()));
         await Press(keys);
     }
 
@@ -151,6 +152,59 @@ public static partial class LiveTests
                 using (var look = ScreenCapture.Capture(r)) Keep(look, "editor-typing");
             }
             finally { App.Controller.Pins.CloseAll(); foreach (var w in AwAUI.UI.Application.Current!.WindowManager!.Windows.ToList()) if (w.Title == L.T("Edit picture")) w.Close(); }
+        });
+        await Live("live mouse: a region, clicks beside it, the eraser and every tool with the real mouse", async () =>
+        {
+            await Target.Set();
+            using var expected = ScreenCapture.Capture(region);
+            float s = Displays.At(region.X, region.Y).Scale; s_movedMouse = true;
+            async Task<nint> Capture()
+            {
+                s_placed = null; MoveTo(region.X + 30, region.Y + 30);
+                App.Controller.Run(GlobalAction.Capture); nint overlay = await Until("the overlay", () => Overlay());
+                await Until("the keyboard for the overlay", () => Win32.GetForegroundWindow() == overlay); await Task.Delay(250);
+                await RealDrag((region.X, region.Y), (region.X + region.Width, region.Y + region.Height), w => w == overlay); await Task.Delay(400);
+                return overlay;
+            }
+            Task Pull(nint own, float x0, float y0, float x1, float y1) => RealDrag((region.X + (int)(x0 * s), region.Y + (int)(y0 * s)), (region.X + (int)(x1 * s), region.Y + (int)(y1 * s)), w => w == own);
+            async Task<Bitmap> Copied(nint own)
+            {
+                uint before = Win32.GetClipboardSequenceNumber(); await Task.Delay(1100); await PressIn(own, 13);
+                var image = await ClipboardImage(before); await Until("the end of the capture", () => !CaptureSession.IsActive); return image;
+            }
+
+            nint own = await Capture();
+            foreach (var (x, y) in new[] { (680f, 100f), (680f, 380f), (300f, 520f) })
+            {
+                await Pull(own, x, y, x, y);
+                using (var look = ScreenCapture.Capture(Target.Bounds)) Keep(look, $"mouse-beside-{x}-{y}");
+                True(CaptureSession.IsActive, $"the capture goes on after a click at {x}, {y}");
+            }
+            using (var image = await Copied(own)) Equal(0.0, Difference(expected, image), "clicks beside the region leave it as it is");
+
+            // The second line of the window lies at 48 to 72, and the region begins at 12. The stroke begins and ends beside the region.
+            own = await Capture(); await PressIn(own, (ushort)'E');
+            foreach (float y in new[] { 40f, 48f, 56f }) await Pull(own, 24, y, 660, y);
+            using (var look = ScreenCapture.Capture(region)) Keep(look, "mouse-erasing");
+            using (var image = await Copied(own))
+            {
+                Keep(image, "mouse-eraser");
+                int Dark(Bitmap b, float y0, float y1) { int n = 0; for (int y = (int)(y0 * s); y < (int)(y1 * s); y++) for (int x = (int)(32 * s); x < b.Width; x++) if (b.Sample(x, y).Luma < 120) n++; return n; }
+                True(Dark(expected, 36, 60) > 300, "there is a text"); Equal(0, Dark(image, 36, 60), "it is gone"); Equal(Dark(expected, 100, 390), Dark(image, 100, 390), "the others are there");
+            }
+
+            own = await Capture(); var keys = "123456789"; int before = 0;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                await PressIn(own, keys[i]); float x = 30 + i % 3 * 200, y = 30 + i / 3 * 125; await Pull(own, x, y, x + 130, y + 80);
+                using var shown = ScreenCapture.Capture(region); int changed = (int)(Difference(expected, shown) * shown.Width * shown.Height);
+                True(changed > before + 60, $"the tool of key {keys[i]} draws: {before} and {changed} pixels"); before = changed;
+            }
+            using (var image = await Copied(own)) { Keep(image, "mouse-tools"); True(Difference(expected, image) is > 0.02 and < 0.5); }
+
+            own = await Capture(); await PressIn(own, (ushort)'1'); await Pull(own, 60, 60, 260, 200); await PressIn(own, Ctrl, (ushort)'Z'); await PressIn(own, (ushort)'1');
+            await Pull(own, 620, 400, 560, 340); await Pull(own, 200, 150, 220, 160);
+            using (var image = await Copied(own)) Equal((region.Width - (int)(60 * s), region.Height - (int)(60 * s)), (image.Width, image.Height), "resized at the corner, then moved");
         });
         await Live("live mouse: a capture from the first key to the last", async () =>
         {

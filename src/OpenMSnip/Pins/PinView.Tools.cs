@@ -57,7 +57,7 @@ sealed partial class PinView
     {
         if (Editing || Cropping) return;
         var content = _pin.Content;
-        _ink = new AnnotationInteractor(App.Config.DefaultStyle(), () => { Refresh(); _panel?.Refresh(); }, Repaint) { Limit = new Rect(0, 0, content.LogicalSize.Width, content.LogicalSize.Height) };
+        _ink = new AnnotationInteractor(App.Config.DefaultStyle(), () => { Refresh(); _panel?.Refresh(); }, Repaint) { Limit = new Rect(0, 0, content.LogicalSize.Width, content.LogicalSize.Height), Ground = (p, radius) => Renderer.GroundAt(p, radius) };
         _below = content.Marks?.Below ?? content.Image;
         ContentChanged();
         if (content.Marks is { } marks) _ink.Doc.Restore(marks.State);

@@ -132,6 +132,45 @@ public static partial class LiveTests
             True(profile.Audio is { SampleRate: AudioTrack.Rate, ChannelCount: 2 }, "the video has a sound track");
             File.Delete(path);
         });
+        await Live("live: a recording becomes an MP4 and a GIF that Windows can play", async () =>
+        {
+            await Target.Set();
+            using var first = ScreenCapture.Capture(region);
+            using var recorder = new ScreenRecorder(region, 30, cursor: false, systemAudio: false, microphone: false);
+            await Task.Delay(500);
+            for (int y = 30; y <= 900; y += 30) { Target.Offset = y; Target.Paint(); await Task.Delay(33); }
+            await Task.Delay(500);
+            using var last = ScreenCapture.Capture(region);
+            using var clip = recorder.Stop() ?? throw new AssertException("nothing was recorded");
+            Equal((region.Width, region.Height), (clip.Frames.Width, clip.Frames.Height)); True(clip.Frames.Count > 15, $"{clip.Frames.Count} pictures");
+            Console.WriteLine($"     {clip.Frames.Count} pictures in {clip.Frames.Duration} ms");
+            var pixels = new uint[region.Width * region.Height];
+            foreach (var (frame, picture) in new[] { (0, first), (clip.Frames.Count - 1, last) })
+            {
+                clip.Frames.Read(frame, pixels); int wrong = 0;
+                for (int y = 0; y < region.Height; y++) for (int x = 0; x < region.Width; x++) if (picture.Sample(x, y) is var c && (pixels[y * region.Width + x] & 0xFFFFFF) != (uint)(c.R << 16 | c.G << 8 | c.B)) wrong++;
+                Equal(0, wrong, $"other pixels in picture {frame}");
+            }
+            foreach (var format in new[] { RecordingFormat.Mp4, RecordingFormat.Gif })
+            {
+                var path = Path.Combine(Home, format == RecordingFormat.Mp4 ? "clip.mp4" : "clip.gif");
+                await ClipExporter.ExportAsync(clip, new ClipPlan(0, clip.Frames.Duration, 1, 15), format, false, path, null, default);
+                var file = await global::Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+                if (format == RecordingFormat.Mp4)
+                {
+                    var video = await file.Properties.GetVideoPropertiesAsync();
+                    Near(clip.Frames.Duration, video.Duration.TotalMilliseconds, 250, "the length of the video"); True(Math.Abs((int)video.Width - region.Width) < 2 && Math.Abs((int)video.Height - region.Height) < 2, $"{video.Width} × {video.Height}");
+                }
+                else
+                {
+                    using var stream = await global::System.IO.WindowsRuntimeStorageExtensions.OpenStreamForReadAsync(file);
+                    var decoder = await global::Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(global::System.IO.WindowsRuntimeStreamExtensions.AsRandomAccessStream(stream));
+                    Equal((region.Width, region.Height), ((int)decoder.PixelWidth, (int)decoder.PixelHeight)); True(decoder.FrameCount > 10, $"{decoder.FrameCount} pictures in the GIF");
+                }
+                if (Output is not null) { Directory.CreateDirectory(Output); File.Copy(path, Path.Combine(Output, "live-" + Path.GetFileName(path)), true); }
+                File.Delete(path);
+            }
+        });
         await Live("live mouse: a recording shows exactly the region, and marks a click", async () =>
         {
             await Target.Set();
