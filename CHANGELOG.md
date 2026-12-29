@@ -4,6 +4,19 @@ All notable changes to OpenMSnip. The format is based on [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-29
+
+### Fixed
+
+- **The eraser works inside rectangles and ellipses.** It removed them only where it touched their outline, so a click or a stroke inside did nothing. A mark that lies in a frame is still erased without the frame.
+- **A Ctrl+C that a dictionary sends after a selection no longer copies a picture.** It was ignored in captures for a quarter of a second after a drag. Now it is ignored for a second, after a double click as well, and also on pins, in the picture viewer and editor and in joined pictures. Ctrl+C on the keyboard always copies.
+- **The bar next to selected text always gives the clipboard back.** A click while a slow program was still copying could leave the selected text there. What you copy yourself in that moment stays.
+- The bar presses no key anymore when another window came to the front meanwhile, when the text is in a window that floats above the active program, or after a double click that opened a cell of a table.
+
+### Changed
+
+- The windows are drawn with AwAUI 0.3.32.
+
 ## [0.4.2] - 2026-12-28
 
 ### Fixed

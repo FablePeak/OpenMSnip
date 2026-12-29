@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
+using AwAUI.Platform;
+using OpenMSnip.Controls;
 using OpenMSnip.Native;
 
 namespace OpenMSnip.Services;
@@ -65,40 +67,71 @@ public static class BorrowedClipboard
         return kept;
     }
 
+    /// <summary>What the user, or another program, does while the clipboard is borrowed.</summary>
+    sealed class Bystander : IDisposable
+    {
+        readonly IOtherPrograms _programs;
+        readonly IDisposable _watch;
+        volatile bool _acted, _copied;
+        /// <summary>A key or a button was pressed.</summary>
+        public bool Acted { get => _acted; set => _acted = value; }
+        /// <summary>Somebody else copied something. What comes to the clipboard from now on is theirs.</summary>
+        public bool Copied => _copied;
+
+        public Bystander(IOtherPrograms programs) => (_programs, _watch) = (programs, programs.Watch(m => _acted |= m.Kind == MouseKind.Down, OnKey));
+
+        void OnKey(int key, bool down)
+        {
+            const int Insert = 0x2D;
+            if (!down) return;
+            _acted = true;
+            if (key is 'C' or 'X' or Insert && _programs.Modifiers.Has(KeyModifiers.Control)) _copied = true;
+        }
+
+        public void Dispose() => _watch.Dispose();
+    }
+
     /// <summary>Lets the active program copy its selection and takes the text away again. Null when it copied nothing.</summary>
-    public static async Task<string?> CopyAsync(int patience)
+    /// <param name="asked">The user gave a command. Otherwise nobody knows of the copy, and it has to vanish whatever the user does meanwhile.</param>
+    public static async Task<string?> CopyAsync(int patience, bool asked = true)
     {
         var programs = OtherPrograms.Current;
         if (programs.Clipboard is not { } raw || !await s_gate.WaitAsync(0)) return null;
         int loan = Interlocked.Increment(ref s_loan);
+        Bystander? user = null;
         try
         {
             var from = programs.Active;
-            if (await SnapshotAsync(raw) is not { } kept) return null;
+            user = new Bystander(programs);
+            // Looking at everything takes a while. The keys must not go to another program, where they could mean something else.
+            if (await SnapshotAsync(raw) is not { } kept || user.Copied || programs.Active.Window != from.Window) return null;
             uint before = raw.Version;
             await programs.PressAsync('C');
             string? text = null;
-            bool restored = false;
+            bool done = false;
             var clock = Stopwatch.StartNew();
-            while (!restored && clock.ElapsedMilliseconds < patience)
+            while (!done && !user.Copied && clock.ElapsedMilliseconds < patience)
             {
                 await Task.Delay(8);
-                if (raw.Version == before) continue;
+                if (raw.Version == before || user.Copied) continue;
                 bool last = clock.ElapsedMilliseconds > patience - 40;
                 // Reading and putting back in one go: nothing can come between, and the history of Windows has hardly time to notice.
                 await Task.Run(() => raw.Use(c =>
                 {
-                    if (!Wrote(c, from)) { restored = true; return; }
+                    if (!Wrote(c, from)) { done = true; return; }
                     text = CopiedWithoutSelection(raw, c) ? "" : TextIn(c);
                     if (text is null && !last) return;
                     Restore(raw, c, kept);
-                    restored = true;
+                    done = true;
                 }));
             }
-            _ = WatchLateCopy(programs, raw, from, kept, restored ? raw.Version : before, loan);
+            // The repeats of a shortcut that is still held say nothing.
+            if (asked) user.Acted = false;
+            _ = WatchLateCopy(raw, from, kept, done ? raw.Version : before, loan, user, clock, expected: !asked && !done);
+            user = null;
             return string.IsNullOrEmpty(text) ? null : text;
         }
-        finally { s_gate.Release(); }
+        finally { user?.Dispose(); s_gate.Release(); }
     }
 
     /// <summary>Apps from the store show their window through another process, and some programs do not leave a name.</summary>
@@ -108,17 +141,24 @@ public static class BorrowedClipboard
     static bool CopiedWithoutSelection(IRawClipboard raw, IClipboardContent content) =>
         content.TryRead(raw.Format("Chromium Web Custom MIME Data Format"), 1 << 20, out var data) && data is not null && data.AsSpan().IndexOf(Encoding.Unicode.GetBytes("\"isFromEmptySelection\":true")) >= 0;
 
-    /// <summary>A slow program may copy after the wait, which would leave its text on the clipboard. What the user does counts more.</summary>
-    static async Task WatchLateCopy(IOtherPrograms programs, IRawClipboard raw, ActiveProgram from, List<ClipboardItem> kept, uint version, int loan)
+    /// <summary>Milliseconds after the key in which nobody has chosen "Copy" in a menu yet, so that a copy is still the borrowed one.</summary>
+    internal static int Soon { get; set; } = 600;
+
+    /// <summary>
+    /// A slow program may copy after the wait, which would leave its text on the clipboard. What the user does counts more, but a click
+    /// or a turn of the wheel does not call back a copy that the program is <paramref name="expected"/> to make because of our key.
+    /// </summary>
+    static async Task WatchLateCopy(IRawClipboard raw, ActiveProgram from, List<ClipboardItem> kept, uint version, int loan, Bystander user, Stopwatch clock, bool expected)
     {
-        bool used = false;
-        using var watch = programs.Watch(m => used |= m.Kind == MouseKind.Down, (_, down) => used |= down);
-        for (int i = 0; i < 30 && !used && loan == s_loan; i++)
-        {
-            await Task.Delay(50);
-            if (raw.Version == version || used || loan != s_loan) continue;
-            if (await Task.Run(() => raw.Use(c => { if (c.Owner == from.Process) Restore(raw, c, kept); }))) version = raw.Version;
-        }
+        using (user)
+            for (int i = 0; i < 30 && !Over(); i++)
+            {
+                await Task.Delay(50);
+                if (raw.Version == version || Over()) continue;
+                if (await Task.Run(() => raw.Use(c => { if (Wrote(c, from)) Restore(raw, c, kept); }))) (version, expected) = (raw.Version, false);
+            }
+
+        bool Over() => user.Copied || loan != s_loan || user.Acted && !(expected && clock.ElapsedMilliseconds < Soon);
     }
 
     /// <summary>Pastes a text into the active program. False when the clipboard could not be borrowed, and then nothing was pressed.</summary>

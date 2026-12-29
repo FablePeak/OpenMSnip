@@ -9,6 +9,7 @@ using OpenMSnip.Capture;
 using OpenMSnip.Controls;
 using OpenMSnip.Core;
 using OpenMSnip.Native;
+using OpenMSnip.Pictures;
 using OpenMSnip.Services;
 using static OpenMSnip.Tests.T;
 using static OpenMSnip.Tests.TextTests;
@@ -18,6 +19,15 @@ namespace OpenMSnip.Tests;
 /// <summary>Tests of the capture screen.</summary>
 public static partial class UiTests
 {
+    /// <summary>Every key comes from a program, and the time is the one of the test.</summary>
+    static async Task WithStrayKeys(Func<long> clock, Func<Task> body)
+    {
+        var before = (StrayCopy.FromProgram, StrayCopy.Clock, StrayCopy.OtherButton);
+        (StrayCopy.FromProgram, StrayCopy.Clock, StrayCopy.OtherButton) = (() => true, clock, () => false);
+        try { await body(); }
+        finally { (StrayCopy.FromProgram, StrayCopy.Clock, StrayCopy.OtherButton) = before; }
+    }
+
     static async Task CaptureScenarios()
     {
         await TestAsync("ui capture: covered places stay covered for text recognition, formulas and translation", async () =>
@@ -72,15 +82,24 @@ public static partial class UiTests
 
         await TestAsync("ui capture: a Ctrl+C that another program sends after a drag does not end the capture", async () =>
         {
-            var (real, clock, now) = (StrayCopy.FromProgram, StrayCopy.Clock, 1000L);
+            long now = 1000;
             async Task<CaptureAction?> Copied(Func<HeadlessWindow, Task> before) => (await After(async w => { await before(w); await Stroke(w, PhysicalKey.KeyC, Ctrl); }, select: false))?.Action;
-            try
+            await WithStrayKeys(() => now, async () =>
             {
-                (StrayCopy.FromProgram, StrayCopy.Clock) = (() => true, () => now);
                 Equal(null, await Copied(w => Drag(w, s_from, s_to)));
-                Equal(null, await Copied(async w => { await Drag(w, s_from, s_to); now += 300; await Push(w, "Rectangle"); await Drag(w, new Point(230, 180), new Point(300, 220)); }), "after a mark was drawn");
-                Equal(CaptureAction.Copy, await Copied(async w => { await Drag(w, s_from, s_to); now += 300; }), "later it is meant");
-                Equal(CaptureAction.Copy, await Copied(async w => { await Drag(w, s_from, s_to); now += 300; await Click(w, new Point(300, 250)); }), "a click is no drag");
+                Equal(null, await Copied(async w => { await Drag(w, s_from, s_to); now += 900; }), "many programs ask for the text in another way first");
+                Equal(null, await Copied(async w => { await Drag(w, s_from, s_to); now += 1100; await Push(w, "Rectangle"); await Drag(w, new Point(230, 180), new Point(300, 220)); }), "after a mark was drawn");
+                Equal(CaptureAction.Copy, await Copied(async w => { await Drag(w, s_from, s_to); now += 1100; }), "later it is meant");
+                Equal(CaptureAction.Copy, await Copied(async w => { await Drag(w, s_from, s_to); now += 1100; await Click(w, new Point(300, 250)); }), "a click is no drag");
+                StrayCopy.OtherButton = () => true; Equal(CaptureAction.Copy, await Copied(w => Drag(w, s_from, s_to)), "a button at the side of the mouse that is set to copy"); StrayCopy.OtherButton = () => false;
+                // A program that gives keys another meaning sends the C, while Ctrl on the keyboard itself is held.
+                Equal(CaptureAction.Copy, (await After(async w =>
+                {
+                    StrayCopy.FromProgram = () => false; w.SendKey(new RawKeyEvent(RawKeyEventType.Down, PhysicalKey.ControlLeft, Ctrl, false, 0, TimeSpan.Zero));
+                    StrayCopy.FromProgram = () => true; await Drag(w, s_from, s_to, Ctrl); await Stroke(w, PhysicalKey.KeyC, Ctrl);
+                }, select: false))?.Action, "Ctrl is held");
+                StrayCopy.FromProgram = () => false; await After(async w => { w.SendKey(new RawKeyEvent(RawKeyEventType.Up, PhysicalKey.ControlLeft, KeyModifiers.None, false, 0, TimeSpan.Zero)); await Frames(); }); StrayCopy.FromProgram = () => true;
+                Equal(null, await Copied(w => Drag(w, s_from, s_to)), "and is let go again");
                 // Somebody at another computer: the keys come from a program too, but one after the other.
                 Equal(CaptureAction.Copy, (await After(async w =>
                 {
@@ -89,9 +108,32 @@ public static partial class UiTests
                 }, select: false))?.Action);
                 StrayCopy.FromProgram = () => false;
                 Equal(CaptureAction.Copy, await Copied(w => Drag(w, s_from, s_to)), "a real key is never ignored");
-            }
-            finally { (StrayCopy.FromProgram, StrayCopy.Clock) = (real, clock); }
+            });
         });
+        await TestAsync("ui capture: such a Ctrl+C also leaves the clipboard alone in the windows with pictures", () => OnDesk(async () =>
+        {
+            long now = 1000; var clipboard = s_platform.Clipboard;
+            async Task Check(string where, HeadlessWindow w, Func<Task> select, bool mark = false)
+            {
+                await clipboard.ClearAsync(); await clipboard.SetTextAsync("before"); await select(); await Stroke(w, PhysicalKey.KeyC, Ctrl); await Frames(200);
+                Equal("before", await clipboard.GetTextAsync(), where); True(await clipboard.GetImageAsync() is null, where + ": a picture");
+                now += 1100; if (mark) await Stroke(w, PhysicalKey.Escape); await Stroke(w, PhysicalKey.KeyC, Ctrl); await WaitFor(() => ((HeadlessClipboard)clipboard).Image is not null, where + ": later it is meant"); now += 1100;
+            }
+            await WithStrayKeys(() => now, async () =>
+            {
+                App.Controller.Pins.Pin(Plate(1), 1, new PixelRect(200, 200, 300, 200)); await Frames(60);
+                // Ctrl can come up where nobody notices: the window that copied was closed. The next click of the user tells.
+                StrayCopy.FromProgram = () => false; PinWindow.SendKey(new RawKeyEvent(RawKeyEventType.Down, PhysicalKey.ControlLeft, Ctrl, false, 0, TimeSpan.Zero)); await Haul(PinWindow, (240, 240), (240, 240)); StrayCopy.FromProgram = () => true;
+                await Check("pin", PinWindow, () => Haul(PinWindow, (300, 300), (400, 350))); App.Controller.Pins.CloseAll();
+                var viewer = await OpenViewer([new PictureItem("a", () => Task.FromResult<Bitmap?>(Plate(1)))]); var place = viewer.View.Stage.Place; var middle = new Point(place.X + place.Width / 2, ViewerView.HeaderHeight + place.Y + place.Height / 2);
+                await Check("viewer, a drag", viewer.Window, () => Drag(viewer.Window, middle, new Point(middle.X + 60, middle.Y + 40)));
+                await Check("viewer, a double click", viewer.Window, () => Twice(viewer.Window, middle)); CloseAll();
+                using var article = Article(); var editor = await OpenEditor(article);
+                await Check("editor", editor.Window, () => Drag(editor.Window, editor.At(100, 100), editor.At(300, 200)), mark: true); CloseAll();
+                await WithCollage(async () => { var (w, _) = await OpenCollage(Plate(1), Plate(2)); await Check("collage", w, () => Drag(w, new Point(300, 300), new Point(360, 340))); CloseAll(); });
+            });
+            Toast.Close();
+        }));
 
         await TestAsync("ui capture: marks go along when the region moves, also for undo", async () =>
         {

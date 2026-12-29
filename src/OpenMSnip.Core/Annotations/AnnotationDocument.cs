@@ -187,6 +187,22 @@ public sealed class AnnotationDocument
         return true;
     }
 
+    /// <summary>
+    /// Removes the rectangle or ellipse around two points, the smallest one when several lie inside each other. For an eraser that
+    /// touched nothing on its way: only then is the frame itself meant, and not something in it.
+    /// </summary>
+    public bool EraseFrame(Point a, Point b)
+    {
+        int found = -1;
+        float size = float.MaxValue;
+        for (int i = Items.Count - 1; i >= 0; i--)
+            if (Items[i] is Annotation.Shape s && s.Encloses(a) && s.Encloses(b) && s.Box.Width * s.Box.Height < size) (found, size) = (i, s.Box.Width * s.Box.Height);
+        if (found < 0) return false;
+        if (_pending is null) Push(Items);
+        Items = Items.RemoveAt(found);
+        return true;
+    }
+
     /// <summary>A quick move of the pointer jumps over small marks, so the way in between is probed as well.</summary>
     static bool Touches(Annotation item, Point a, Point b, float radius)
     {

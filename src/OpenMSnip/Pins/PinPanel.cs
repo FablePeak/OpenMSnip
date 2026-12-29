@@ -111,10 +111,10 @@ sealed class PinPanel : Component
         };
         Node[] all = [main, .. rows.Skip(1)];
         if (_above) all.Reverse();
-        return new Div
+        return StrayCopy.Watch(new Div
         {
             Class = "root " + AnnotationToolbar.Tone,
             Children = [new Div { Class = Cx("pp-rows", ("pp-wait", !_measured)), Ref = _box, Children = [.. all] }],
-        };
+        });
     }
 }

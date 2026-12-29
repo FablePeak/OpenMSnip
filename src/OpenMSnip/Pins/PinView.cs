@@ -69,12 +69,12 @@ sealed partial class PinView : Component
         var children = new NodeList { new DrawingSurface(Paint) { Class = "pin-surface", Ref = _surface } };
         AddText(children);
         AddTools(children);
-        return new Div
+        return StrayCopy.Watch(new Div
         {
             Class = "root pin " + AnnotationToolbar.Tone, Ref = _root, TabIndex = 0, Children = children, Style = $"cursor:{_cursor}",
             OnPointerDownCapture = DownFirst, OnPointerDown = Down, OnPointerMove = Move, OnPointerUp = Up, OnPointerCancel = _ => Stop(), OnWheel = Wheel, OnKeyDown = KeyDown,
             OnPointerLeave = _ => Hover(false),
-        };
+        });
     }
 
     // ---- picture and frame ----
@@ -295,7 +295,7 @@ sealed partial class PinView : Component
         var at = _pin.ImageBounds;
         switch (e.PhysicalKey)
         {
-            case PhysicalKey.KeyC when ctrl: _pin.Copy(); break;
+            case PhysicalKey.KeyC when ctrl: if (!StrayCopy.Is(e)) _pin.Copy(); break;
             case PhysicalKey.KeyS when ctrl && !e.IsRepeat: _pin.Save(choose: shift); break;
             case PhysicalKey.Escape when !e.IsRepeat: _pin.Close(); break;
             case PhysicalKey.ArrowLeft: _pin.MoveTo(at.X - step, at.Y); break;

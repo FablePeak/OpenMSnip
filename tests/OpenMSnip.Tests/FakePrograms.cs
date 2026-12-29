@@ -39,9 +39,11 @@ sealed class FakePrograms : IOtherPrograms
 
     /// <summary>Windows sometimes keeps another window in front.</summary>
     public bool StaysBehind { get; set; }
-    public string NameOf(nint window) => window == 0 ? "" : Active.Name;
+    /// <summary>A window under the mouse that is used without becoming active.</summary>
+    public ActiveProgram? Above { get; set; }
+    public string NameOf(nint window) => window == 0 ? "" : Above is { } above && window == above.Window ? above.Name : Active.Name;
 
-    public nint WindowAt(int x, int y) => Active.Window;
+    public nint WindowAt(int x, int y) => Above?.Window ?? Active.Window;
     public PixelRect BoundsOf(nint window) => WindowBounds;
     public bool FocusIsTerminal() => Terminal;
     /// <summary>The window that got the keyboard back last.</summary>
@@ -93,6 +95,8 @@ sealed class FakeClipboard : IRawClipboard, IClipboardContent
     public int Owner { get; private set; }
     public uint Version { get; private set; } = 1;
     public bool Busy { get; set; }
+    /// <summary>What happens while somebody looks at the content.</summary>
+    public Action? Looking { get; set; }
     public int Replaced { get; private set; }
 
     public uint Format(string name) { if (!_names.Contains(name)) _names.Add(name); return 0xC000 + (uint)_names.IndexOf(name); }
@@ -102,7 +106,7 @@ sealed class FakeClipboard : IRawClipboard, IClipboardContent
     public string? Text0 => this[Text] is { } data ? Encoding.Unicode.GetString(data).TrimEnd('\0') : null;
     public static byte[] Bytes(string text) => Encoding.Unicode.GetBytes(text + "\0");
 
-    public bool Use(Action<IClipboardContent> action) { if (Busy) return false; action(this); return true; }
+    public bool Use(Action<IClipboardContent> action) { if (Busy) return false; Looking?.Invoke(); action(this); return true; }
     public bool TryRead(uint format, long limit, out byte[]? data) { data = this[format]; return data is null || data.Length <= limit; }
     public void Replace(IReadOnlyList<ClipboardItem> items) { Write(Environment.ProcessId, [.. items.Select(i => (i.Format, i.Data))]); Replaced++; }
 

@@ -80,6 +80,16 @@ public static partial class CoreTests
             d.Begin(); True(d.Erase(new Point(100, -5), new Point(100, 5), 8)); d.Commit();
             Equal(2, d.Items.Count);
         });
+        Test("document: the eraser takes a frame from the inside, but not together with what is in it", () =>
+        {
+            var d = new AnnotationDocument();
+            d.AddRange([Box(ToolKind.Rect, new Rect(0, 0, 200, 200)), Box(ToolKind.Ellipse, new Rect(50, 50, 100, 100))]);
+            True(!d.EraseFrame(new Point(300, 20), new Point(300, 20)) && !d.EraseFrame(new Point(100, 100), new Point(300, 100)), "beside it");
+            True(!d.Erase(new Point(100, 100), new Point(100, 100), 8));
+            True(d.EraseFrame(new Point(60, 60), new Point(60, 60))); Equal(ToolKind.Ellipse, d.Items.Single().Tool, "a corner of its box is not in the ellipse"); d.Undo();
+            True(d.EraseFrame(new Point(90, 100), new Point(110, 100))); Equal(ToolKind.Rect, d.Items.Single().Tool, "the inner one first");
+            True(d.Undo()); Equal(2, d.Items.Count, "one step");
+        });
         Test("document: step numbers continue", () =>
         {
             var d = new AnnotationDocument();

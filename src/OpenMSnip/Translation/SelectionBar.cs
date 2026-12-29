@@ -64,16 +64,19 @@ public sealed class SelectionBar : IDisposable
                 break;
             case MouseKind.Up when m.Button == 0 && _press is { } press:
                 _press = null;
-                if (IsSelecting(press, m)) Ui.Post(() => Ui.Run("selection", () => Check(press with { OnText = press.OnText || _programs.TextPointer }, m.X, m.Y)));
+                if (IsSelecting(press, m, out bool dragged)) Ui.Post(() => Ui.Run("selection", () => Check(press with { OnText = press.OnText || dragged && _programs.TextPointer }, m.X, m.Y)));
                 break;
         }
     }
 
-    /// <summary>A drag, or the second or third click at one place, that did not move or resize the window.</summary>
-    bool IsSelecting(Press press, MouseInput up)
+    /// <summary>
+    /// A drag, or the second or third click at one place, that did not move or resize the window. A drag may begin beside the text. After
+    /// a double click only the pointer from before counts: in a table it opens a cell, and then the pointer is on text too.
+    /// </summary>
+    bool IsSelecting(Press press, MouseInput up, out bool dragged)
     {
         long now = Environment.TickCount64, held = now - press.Time;
-        bool dragged = Math.Abs(up.X - press.X) + Math.Abs(up.Y - press.Y) >= 8 && held is >= 30 and <= 20_000;
+        dragged = Math.Abs(up.X - press.X) + Math.Abs(up.Y - press.Y) >= 8 && held is >= 30 and <= 20_000;
         bool again = now - _lastUp.Time < 700 && Math.Abs(up.X - _lastUp.X) + Math.Abs(up.Y - _lastUp.Y) < 8;
         _lastUp = (up.X, up.Y, now);
         return (dragged || again) && _programs.BoundsOf(press.Window) == press.Bounds;
@@ -111,12 +114,15 @@ public sealed class SelectionBar : IDisposable
         await Task.Delay(125);
         if (version != _version || _programs.Active.Window != program.Window) return;
         var text = terminal ? await CopiedByTerminal(program, press.Clipboard, version)
-            : App.Config.SelectionBarCopies && press.OnText && _programs.Modifiers == KeyModifiers.None && ProgramKinds.MayCopy(program.Name, program.WindowClass) ? await BorrowedClipboard.CopyAsync(CopyPatience) : null;
+            : App.Config.SelectionBarCopies && press.OnText && BelongsTo(press.Window, program) && _programs.Modifiers == KeyModifiers.None && ProgramKinds.MayCopy(program.Name, program.WindowClass) ? await BorrowedClipboard.CopyAsync(CopyPatience, asked: false) : null;
         if (text is null || version != _version) return;
         // Editors copy the whole line when nothing is selected.
         if (ProgramKinds.IsEditor(program.Name) && text.EndsWith('\n') && text.AsSpan().TrimEnd("\r\n").IndexOf('\n') < 0) return;
         await Offer(program, new SelectionReading.Selected(text), x, y, version);
     }
+
+    /// <summary>A window that floats above can be used without becoming active. The keys would go to the program behind it.</summary>
+    bool BelongsTo(nint window, ActiveProgram program) => window == program.Window || _programs.NameOf(window) == program.Name;
 
     /// <summary>
     /// Dragging a scroll bar or a window leaves the old selection as it was. An unchanged selection counts only when the mouse

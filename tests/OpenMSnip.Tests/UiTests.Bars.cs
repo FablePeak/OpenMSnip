@@ -61,6 +61,32 @@ public static partial class UiTests
 
             }
         });
+        await TestAsync("ui bars: the eraser takes every kind of mark, with a click and with a stroke", async () =>
+        {
+            foreach (var tool in Enum.GetValues<ToolKind>().Where(t => t is not (ToolKind.Text or ToolKind.Eraser or ToolKind.Spotlight)))
+                foreach (var (from, to) in new (Point, Point)[] { (new(310, 230), new(310, 230)), (new(300, 224), new(322, 240)), (new(248, 230), new(372, 234)) })
+                {
+                    var r = await After(async w =>
+                    {
+                        await Stroke(w, PhysicalKey.Digit0 + (ushort)tool); await Drag(w, new Point(260, 190), new Point(360, 270)); await Push(w, "Eraser");
+                        if (from == to) await Click(w, from); else await Drag(w, from, to);
+                        await Push(w, "Copy to clipboard");
+                    });
+                    // Strokes are cut where the eraser passes.
+                    Equal(tool is ToolKind.Pen or ToolKind.Highlighter ? 2 : 0, r!.Items.Count, $"{tool} from {from} to {to}");
+                }
+            foreach (var shape in Enum.GetValues<ShapeStyle>())
+            {
+                var r = await After(async w =>
+                {
+                    App.Config.ShapeStyle = shape;
+                    await Stroke(w, PhysicalKey.Digit1); await Drag(w, new Point(240, 180), new Point(440, 320)); await Stroke(w, PhysicalKey.Digit7); await Click(w, new Point(300, 250));
+                    await Push(w, "Eraser"); await Click(w, new Point(300, 250)); await Push(w, "Copy to clipboard");
+                });
+                Equal(ToolKind.Rect, r!.Items.Single().Tool, $"{shape}: what lies in a frame goes without it");
+            }
+            App.Config.ShapeStyle = ShapeStyle.Outline;
+        });
         await TestAsync("ui bars: size dots, slider, colors, undo, redo and clear", async () =>
         {
             App.Config.LineWidth = 3;

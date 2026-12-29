@@ -284,7 +284,7 @@ public sealed partial class ViewerView : Component, IPictureHost
         if (TextKey(e.PhysicalKey, ctrl)) return true;
         switch (e.PhysicalKey)
         {
-            case PhysicalKey.KeyC when ctrl: Copy(); return true;
+            case PhysicalKey.KeyC when ctrl: if (!StrayCopy.Is(e)) Copy(); return true;
             case PhysicalKey.Enter or PhysicalKey.NumpadEnter when ctrl: Copy(close: true); return true;
             case PhysicalKey.KeyS when ctrl: Save(shift); return true;
             case PhysicalKey.KeyW when ctrl: Leave(); return true;

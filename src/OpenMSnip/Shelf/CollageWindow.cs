@@ -421,7 +421,7 @@ public sealed partial class CollageView : Component
         if (e.Target is InputElement) return false;
         switch (e.PhysicalKey)
         {
-            case PhysicalKey.KeyC when ctrl: Copy(); return true;
+            case PhysicalKey.KeyC when ctrl: if (!StrayCopy.Is(e)) Copy(); return true;
             case PhysicalKey.KeyV when ctrl: Paste(); return true;
             case PhysicalKey.KeyS when ctrl: Save(e.Modifiers.Has(KeyModifiers.Shift)); return true;
             case PhysicalKey.Delete when _selected >= 0: Remove(); return true;

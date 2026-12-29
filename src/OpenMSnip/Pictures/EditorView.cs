@@ -275,6 +275,7 @@ public sealed class EditorView : Component, IPictureHost
             switch (e.PhysicalKey)
             {
                 case PhysicalKey.KeyZ when !shift && !_ink.Doc.CanUndo && _steps.Count > 0: TakeBack(); return true;
+                case PhysicalKey.KeyC when StrayCopy.Is(e): return true;
                 case PhysicalKey.KeyC when _ink.Selected is null: Copy(); return true;
                 case PhysicalKey.KeyS: Save(shift); return true;
                 case PhysicalKey.KeyB: _ink.ToggleTextBackground(); return true;

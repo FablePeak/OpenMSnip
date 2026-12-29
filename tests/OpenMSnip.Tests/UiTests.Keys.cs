@@ -211,7 +211,8 @@ public static partial class UiTests
             // F takes the window under the region, E the last region, a click the window under the pointer.
             Equal(new PixelRect(100, 80, 700, 480), await Region(w => Stroke(w, PhysicalKey.KeyF)));
             await Region(_ => Task.CompletedTask); Equal(s_region, await Region(w => Stroke(w, PhysicalKey.KeyE), select: false));
-            var snapped = (await After(w => Stroke(w, PhysicalKey.KeyF, Alt)))!; Equal((CaptureAction.Copy, new PixelRect(100, 80, 700, 480)), (snapped.Action, snapped.Region));
+            // The picture of a window alone is taken in the background, and the capture ends with it.
+            var snapped = (await After(async w => { await Stroke(w, PhysicalKey.KeyF, Alt); await WaitFor(() => !CaptureSession.IsActive, "the picture of the window"); }))!; Equal((CaptureAction.Copy, new PixelRect(100, 80, 700, 480)), (snapped.Action, snapped.Region));
             // The wheel and the brackets go through the elements under the pointer; U turns them off.
             async Task Over(HeadlessWindow w) { Pointer(w, RawPointerEventType.Move, new Point(400, 90)); await Frames(); }
             Equal(new PixelRect(100, 80, 700, 36), await Region(Over, select: false));
@@ -427,11 +428,13 @@ public static partial class UiTests
             spool.Finish(2000);
             var w = await Opened(() => ClipEditor.Show(new Clip(spool, [])));
             async Task<bool> Playing() { var a = Picture(w); await Frames(300); return !a.AsSpan().SequenceEqual(Picture(w)); }
+            // A picture that was on its way when it stopped may still be drawn.
+            async Task Rests(string why) { for (int i = 0; i < 10; i++) if (!await Playing()) return; throw new AssertException(why); }
             True(await Playing(), "it plays by itself");
-            await Stroke(w, PhysicalKey.Space); await Frames(100); True(!await Playing(), "Space stops"); await Stroke(w, PhysicalKey.Space); True(await Playing(), "Space plays");
+            await Stroke(w, PhysicalKey.Space); await Rests("Space stops"); await Stroke(w, PhysicalKey.Space); True(await Playing(), "Space plays");
             // The button that was clicked last must not press itself again.
             var play = Named(w, "Play").GetBoundingClientRect().Center;
-            await Click(w, play); await Frames(100); True(!await Playing(), "the button stops"); await Stroke(w, PhysicalKey.Space); True(await Playing(), "Space after the button"); await Stroke(w, PhysicalKey.Space); await Frames(100);
+            await Click(w, play); await Rests("the button stops"); await Stroke(w, PhysicalKey.Space); True(await Playing(), "Space after the button"); await Stroke(w, PhysicalKey.Space); await Frames(100);
             await Stroke(w, PhysicalKey.ArrowRight); await Stroke(w, PhysicalKey.ArrowLeft); await Frames(100);
             var still = Picture(w); await Stroke(w, PhysicalKey.ArrowRight); await Frames(100); True(!still.AsSpan().SequenceEqual(Picture(w)), "one frame on"); await Stroke(w, PhysicalKey.ArrowLeft); await Frames(100); True(still.AsSpan().SequenceEqual(Picture(w)), "and back");
             // Another extension than the chosen format would make a file that nothing opens.

@@ -42,7 +42,16 @@ public closed record Annotation
     public AnnotationStyle Style { get; init; } = new();
 
     /// <summary>Rectangle, ellipse, mosaic, blur and spotlight.</summary>
-    public sealed record Shape(ToolKind Kind, Rect Box) : Annotation;
+    public sealed record Shape(ToolKind Kind, Rect Box) : Annotation
+    {
+        /// <summary>Whether a point lies within the outline.</summary>
+        public bool Encloses(Point p)
+        {
+            if (Kind != ToolKind.Ellipse) return Box.Contains(p);
+            float x = (p.X - Box.Center.X) / MathF.Max(1, Box.Width / 2), y = (p.Y - Box.Center.Y) / MathF.Max(1, Box.Height / 2);
+            return x * x + y * y <= 1;
+        }
+    }
 
     /// <summary>Arrow and line. It bends through its anchors, when it has some.</summary>
     public sealed record Line(ToolKind Kind, Point Start, Point End) : Annotation

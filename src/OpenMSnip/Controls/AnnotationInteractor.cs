@@ -18,7 +18,8 @@ public sealed class AnnotationInteractor
         public sealed record Draw(Annotation Mark) : Drag;
         public sealed record Move(Annotation Original) : Drag;
         public sealed record Handle(Grip Which, Annotation Original) : Drag;
-        public sealed record Erase : Drag;
+        /// <summary>Touched says whether something was erased since the press.</summary>
+        public sealed record Erase(bool Touched) : Drag;
     }
 
     /// <summary>A text that is being typed. With a tail, a line leads there; with an end, the text stays where the drag for that line ended while it grows.</summary>
@@ -183,9 +184,8 @@ public sealed class AnnotationInteractor
         else if (Annotation.Begin(tool, Style, p, Doc.NextStepNumber()) is { } mark) _drag = new Drag.Draw(mark);
         else
         {
-            _drag = new Drag.Erase();
             Doc.Begin();
-            Doc.Erase(p, p, Style.EraserRadius);
+            _drag = new Drag.Erase(Doc.Erase(p, p, Style.EraserRadius));
         }
         _repaint();
         return true;
@@ -229,7 +229,7 @@ public sealed class AnnotationInteractor
                 _repaint();
                 break;
             case Drag.Erase:
-                if (Doc.Erase(_last, p, Style.EraserRadius)) Selected = null;
+                if (Doc.Erase(_last, p, Style.EraserRadius)) (_drag, Selected) = (new Drag.Erase(true), null);
                 _repaint();
                 break;
             default: Hover(p, modifiers.Has(KeyModifiers.Control)); if (Tool == ToolKind.Eraser) _repaint(); break;
@@ -278,7 +278,11 @@ public sealed class AnnotationInteractor
                 else if (Doc.HitMoveIndex(_last, null, null, true) is { } hit) Selected = hit;
                 else used = false;
                 break;
-            case Drag.Move or Drag.Handle or Drag.Erase: Doc.Commit(); break;
+            case Drag.Erase { Touched: var touched }:
+                if (!touched) Doc.EraseFrame(_anchor, _last);
+                Doc.Commit();
+                break;
+            case Drag.Move or Drag.Handle: Doc.Commit(); break;
             case null: return true;
         }
         Changed();
@@ -334,6 +338,7 @@ public sealed class AnnotationInteractor
             {
                 case PhysicalKey.KeyZ: _ = shift ? Redo() : Undo(); return true;
                 case PhysicalKey.KeyY: Redo(); return true;
+                case PhysicalKey.KeyC when StrayCopy.Is(e): return true;
                 case PhysicalKey.KeyC when !shift && SelectedItem is { } item:
                     (_clipboard, _copied) = (item, null);
                     Services.Toast.Show(L.T("Mark copied. Ctrl+V inserts it"), Services.ToastKind.Info);

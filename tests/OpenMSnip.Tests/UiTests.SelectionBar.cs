@@ -209,6 +209,41 @@ public static partial class UiTests
             // An editor copies its line when nothing is selected.
             program.Active = notes with { Name = "Code" }; await SelectWithMouse(program, () => { program.Select("int x = 1;\r\n"); program.Reports = true; program.Length = 0; program.Pressed = _ => program.Length = program.Document.Length; }); await NoBar("for a line that is not selected");
         }));
+        await TestAsync("ui selection: a copy for the bar leaves no trace, whatever the user does meanwhile", () => WithBar(async (program, _) =>
+        {
+            var raw = program.Raw; program.Reports = false;
+            void Copy(string text) => raw.Write(program.Active.Process, (FakeClipboard.Text, FakeClipboard.Bytes(text)));
+            // The program handles the key, but has nothing to copy yet.
+            async Task Asked() { raw.Write(50, (FakeClipboard.Text, FakeClipboard.Bytes("mine"))); program.Keys = ""; await SelectWithMouse(program, () => { program.Select("slow"); program.Length = 0; }); await WaitFor(() => program.Keys == "C", "the key"); }
+            async Task TakenBack(string why, Action act)
+            {
+                // After the wait of the bar, and long before the end of the time in which nobody has reached a menu.
+                (program.Pressed, BorrowedClipboard.Soon) = (_ => Ui.After(700, () => Copy("borrowed")), 1500);
+                await Asked(); uint version = raw.Version; await Task.Delay(500); act();
+                await WaitFor(() => raw.Version >= version + 2, why, 3); Equal("mine", raw.Text0, why); (program.Pressed, BorrowedClipboard.Soon) = (null, 600); await Frames(100);
+            }
+            await TakenBack("nothing", () => { });
+            await TakenBack("a click", () => program.Mouse(MouseKind.Down, 900, 600));
+            await TakenBack("the wheel", () => program.Mouse(MouseKind.Wheel, 900, 600));
+            await TakenBack("a key", () => program.Type((int)'A'));
+            // What the user copies stays.
+            await Asked(); program.Modifiers = Ctrl; program.Type((int)'C'); program.Modifiers = None; Copy("with the key"); await Frames(700); Equal("with the key", raw.Text0);
+            await Asked(); await Task.Delay(750); program.Mouse(MouseKind.Down, 300, 200, 1); Copy("with the menu"); await Frames(400); Equal("with the menu", raw.Text0);
+        }));
+        await TestAsync("ui selection: no key is pressed where it could go to another window or mean something else", () => WithBar(async (program, _) =>
+        {
+            var notes = program.Active; program.Reports = false;
+            program.Raw.Looking = () => program.Active = new(200, 8, "chrome", "Chrome_WidgetWin_1");
+            await SelectWithMouse(program, () => program.Select("words")); await NoBar("after a change of the window"); Equal("", program.Keys); (program.Raw.Looking, program.Active) = (null, notes);
+            program.Above = new(300, 9, "floating", "Tool"); await SelectWithMouse(program, () => program.Select("other words")); await NoBar("for a window that floats above"); Equal("", program.Keys);
+            program.Above = new(301, 7, "notes", "Tool"); await Push(await BarFor(program, "in a window of the same program"), "Copy"); Equal("C", program.Keys); program.Above = null;
+            // A double click opens a cell of a table, and the pointer is on text only from then on.
+            program.Keys = ""; program.TextPointer = false;
+            for (int i = 0; i < 2; i++) { program.Mouse(MouseKind.Down, 200, 200); program.TextPointer = i == 1; program.Mouse(MouseKind.Up, 200, 200); await Task.Delay(100); }
+            await NoBar("for a cell that was opened"); Equal("", program.Keys);
+            // A drag may begin beside the text.
+            program.TextPointer = false; await SelectWithMouse(program, () => { program.Select("from the margin"); program.TextPointer = true; }); await WaitFor(() => Bar is not null, "the bar"); Equal("C", program.Keys);
+        }));
         await TestAsync("ui selection: in a terminal, text that it copied by itself is enough", () => WithBar(async (program, _) =>
         {
             program.Reports = false; program.Active = program.Active with { Name = "WindowsTerminal" };

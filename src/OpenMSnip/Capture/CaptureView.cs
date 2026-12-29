@@ -204,13 +204,12 @@ public sealed partial class CaptureView : Component, IDisposable
         if (modes) children.Add(BuildModes());
         _tipsBox = default;
         if (_tips && _translation is null && _drag is null && !_ink.IsDragging && _ink.Editing is null && _hasMouse && BuildTips() is { } tips) children.Add(tips);
-        return new Div
+        return StrayCopy.Watch(new Div
         {
             Class = "root cap " + AnnotationToolbar.Tone, Ref = _root, TabIndex = 0, Children = children,
-            OnPointerDownCapture = e => _stray.PointerDown(e.Position), OnPointerMoveCapture = _stray.PointerMove, OnPointerUpCapture = _ => _stray.PointerUp(),
             OnPointerDown = PointerDown, OnPointerMove = PointerMove, OnPointerUp = PointerUp, OnPointerLeave = _ => { if (_drag is null && _selection is null) { _hasMouse = false; Refresh(); } },
             OnWheel = Wheel, OnKeyDown = KeyDown, OnKeyUp = KeyUp,
-        };
+        });
     }
 
     /// <summary>Widest row, used to decide which edge the bars are aligned to.</summary>
