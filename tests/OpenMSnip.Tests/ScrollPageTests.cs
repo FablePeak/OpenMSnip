@@ -230,7 +230,7 @@ public static class ScrollPageTests
             True(s.ReachEdge(atEnd: true));
             Equal(160 + 1320 + 190, s.Length);
         });
-        Test("scroll page: a large screen is handled quickly", () =>
+        SpeedTest("scroll page: a large screen is handled quickly", () =>
         {
             var scene = new ScrollScene(2560, 1440, 20000) { Left = 300, Header = 90, Bar = 17 };
             Bitmap[] views = [.. Enumerable.Range(0, 24).Select(i => scene.Show(i * 260))];

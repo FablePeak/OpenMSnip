@@ -1,6 +1,7 @@
 #Requires -Version 7
 <#
 Runs the tests in several processes side by side and prints failures and totals. The exit code is 0 when everything passed.
+The tests that measure time follow alone, because the others would slow them down.
   scripts/test.ps1                          builds nothing: expects tests/OpenMSnip.Tests built as Release
   scripts/test.ps1 -Exe <OpenMSnip.Tests.exe> -Filter 'ui keys' -Parts 2 -Pictures artifacts/look
 The tests on the real desktop (--live) are not part of this.
@@ -14,20 +15,22 @@ $Exe = (Resolve-Path $Exe).Path
 $logs = Join-Path ([IO.Path]::GetTempPath()) "OpenMSnip-tests-$PID"
 New-Item -ItemType Directory $logs | Out-Null
 try {
-    $runs = foreach ($part in 1..$Parts) {
-        $arguments = @('--part', "$part/$Parts", '--times')
+    function Start-Part([string]$Name, [string[]]$Choice) {
+        $arguments = $Choice + '--times'
         if ($Filter) { $arguments += '"' + $Filter + '"' }
         if ($Pictures) { New-Item -ItemType Directory -Force $Pictures | Out-Null; $arguments += '--out', ('"' + (Resolve-Path $Pictures).Path + '"') }
-        $process = Start-Process $Exe $arguments -PassThru -NoNewWindow -RedirectStandardOutput "$logs/$part.txt" -RedirectStandardError "$logs/$part.err"
+        $process = Start-Process $Exe $arguments -PassThru -NoNewWindow -RedirectStandardOutput "$logs/$Name.txt" -RedirectStandardError "$logs/$Name.err"
         # Without this the exit code is not kept.
         $null = $process.Handle
         $process
     }
+    $runs = @(foreach ($part in 1..$Parts) { Start-Part $part '--part', "$part/$Parts" })
     $deadline = [DateTime]::UtcNow.AddMinutes($Minutes)
     $failed = 0; $passed = 0
-    foreach ($part in 1..$Parts) {
-        $process = $runs[$part - 1]
-        if (-not $process.WaitForExit([Math]::Max(0, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds))) { $process.Kill($true); "Part $part did not end within $Minutes minutes."; $failed++ }
+    foreach ($part in @(1..$Parts) + @(if ($Parts -gt 1) { 'speed' })) {
+        if ($part -eq 'speed') { $process = Start-Part $part '--speed'; $deadline = [DateTime]::UtcNow.AddMinutes(2) }
+        else { $process = $runs[$part - 1] }
+        if (-not $process.WaitForExit([Math]::Max(0, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds))) { $process.Kill($true); "Part $part did not end in time."; $failed++ }
         $output = Get-Content "$logs/$part.txt"
         $output | Where-Object { $_ -match '^(FAIL|     |   at OpenMSnip)' }
         Get-Content "$logs/$part.err"

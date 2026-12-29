@@ -5,13 +5,15 @@ if (args is ["--icon", var iconPath]) { IconFile.Write(iconPath); return 0; }
 if (args is ["--preview", var toolbar, var folder]) { IconFile.WritePreview(toolbar, folder); return 0; }
 
 // Arguments: an optional part of the name, "--out <folder>" to keep the rendered screens, "--part 2/4" to share the work
-// between several runs, "--times" for the slowest tests, and "--live" for the tests on the real desktop.
+// between several runs, "--speed" for the tests that the parts leave out because they measure time, "--times" for the slowest
+// tests, and "--live" for the tests on the real desktop.
 bool live = false, times = false;
 for (int i = 0; i < args.Length; i++)
     switch (args[i])
     {
         case "--live": live = true; break;
         case "--times": times = true; break;
+        case "--speed": T.Speed = true; break;
         case "--out": T.Output = args[++i]; break;
         case "--part":
             var part = args[++i].Split('/');
@@ -69,16 +71,23 @@ namespace OpenMSnip.Tests
         public static int Part, Parts = 1;
         public static string? Filter, Output;
         public static readonly List<(string Name, double Seconds)> Times = [];
+        /// <summary>Only the tests that measure time. Several parts at once would disturb them, so the parts leave them out.</summary>
+        public static bool Speed;
         static int s_wanted;
 
         /// <summary>"one|two" runs what contains either, "!text" everything that does not begin with it, which lets two runs share the work.</summary>
-        public static bool Wants(string name) =>
-            (Filter is null || (Filter.StartsWith('!') ? !name.StartsWith(Filter[1..], StringComparison.OrdinalIgnoreCase) : Filter.Split('|').Any(part => name.Contains(part, StringComparison.OrdinalIgnoreCase))))
-            && s_wanted++ % Parts == Part;
+        public static bool Wants(string name) => !Speed && Matches(name) && s_wanted++ % Parts == Part;
 
-        public static void Test(string name, Action body)
+        static bool Matches(string name) =>
+            Filter is null || (Filter.StartsWith('!') ? !name.StartsWith(Filter[1..], StringComparison.OrdinalIgnoreCase) : Filter.Split('|').Any(part => name.Contains(part, StringComparison.OrdinalIgnoreCase)));
+
+        public static void Test(string name, Action body) { if (Wants(name)) Run(name, body); }
+
+        /// <summary>A test that measures time.</summary>
+        public static void SpeedTest(string name, Action body) { if ((Speed || Parts == 1) && Matches(name)) Run(name, body); }
+
+        static void Run(string name, Action body)
         {
-            if (!Wants(name)) return;
             var clock = Stopwatch.StartNew();
             try { body(); Passed++; }
             catch (Exception e) { Fail(name, e); }

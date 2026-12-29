@@ -4,7 +4,7 @@ All notable changes to OpenMSnip. The format is based on [Keep a Changelog](http
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-29
+## [0.5.0] - 2026-12-30
 
 ### Added
 
