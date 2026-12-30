@@ -37,6 +37,10 @@ public static class ScrollPilotTests
                         break;
                     case ScrollCommand.Finish(var reason): return (reason, now);
                 }
+                // Whoever stops now would get the last rows of the window, which is right only at the end of the page.
+                // A list may have loaded more just now.
+                int known = Math.Min(end, length + Grows(now - 1) - view);
+                if (pilot.IsAtEnd(now)) True(Offset == (pilot.Forward ? known : 0) || Offset == end, $"supposed the end at {Offset} of {known}");
                 _at += (_target - _at) * Glide;
                 if (Math.Abs(_target - _at) < 0.5) _at = _target;
                 Offset = (int)Math.Round(_at);

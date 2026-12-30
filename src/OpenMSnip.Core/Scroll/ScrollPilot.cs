@@ -33,6 +33,8 @@ public sealed class ScrollPilot(int view, double pixelsPerUnit, bool forward = t
     /// <summary>Lists that load more at their end need this long until they go on.</summary>
     const double EndTime = 1.5;
     const int EndSteps = 2;
+    /// <summary>A page that goes on follows the wheel sooner than this.</summary>
+    const double EndRest = 0.5;
     const double LostTime = 0.8, FoundTime = 1.5, BackFirst = 0.7;
 
     closed record Phase;
@@ -61,6 +63,9 @@ public sealed class ScrollPilot(int view, double pixelsPerUnit, bool forward = t
     public double PixelsPerUnit { get; private set; } = Math.Clamp(pixelsPerUnit, 0.02, 40);
     /// <summary>The page moves the other way although nobody turned the wheel, for example because the scroll bar is dragged.</summary>
     public bool Contradicted => _against > _view / 3;
+
+    /// <summary>The last step moved nothing, so the page has most likely ended, although it could still load more.</summary>
+    public bool IsAtEnd(double now) => _everMoved && !_progress && !_astray && (_phase is Settling || _phase is Moving && _idle > 0) && now - _lastMotion >= EndRest;
 
     /// <summary>Unit in which the wheel is turned.</summary>
     int Unit => _whole || Notch * PixelsPerUnit <= _view * Coarse ? Notch : 30;

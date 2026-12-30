@@ -11,8 +11,8 @@ internal abstract class ScrollStage : IDisposable
     public static Func<ScrollStage> Create { get; set; } = static () => new DesktopStage();
 
     /// <summary>Somebody else than this program turned the wheel. Runs on any thread and must return quickly.</summary>
-    public event Action<int>? UserWheel;
-    protected void OnUserWheel(int delta) => UserWheel?.Invoke(delta);
+    public event Action<int, POINT>? UserWheel;
+    protected void OnUserWheel(int delta, POINT at) => UserWheel?.Invoke(delta, at);
 
     /// <summary>The pixels of the area, 4 bytes each, valid until the next call.</summary>
     public abstract ReadOnlySpan<byte> Grab(PixelRect area);
@@ -32,8 +32,7 @@ internal partial class DesktopStage : ScrollStage
 {
     readonly InputHook _hook;
     ScreenCapture.Grabber? _grabber;
-    int _own;
-    long _ownSent, _active;
+    long _active;
     uint _lastInput;
     POINT _lastCursor;
 
@@ -41,12 +40,10 @@ internal partial class DesktopStage : ScrollStage
 
     void OnMouse(MouseInput input)
     {
-        if (input.Kind != MouseKind.Wheel) return;
         // The hook also sees the turns of the automatic scrolling.
-        if (Volatile.Read(ref _own) > 0 && Environment.TickCount64 - Interlocked.Read(ref _ownSent) < 500) { Interlocked.Decrement(ref _own); return; }
-        Interlocked.Exchange(ref _own, 0);
+        if (input.Kind != MouseKind.Wheel || input.Own) return;
         Interlocked.Exchange(ref _active, Environment.TickCount64);
-        OnUserWheel(input.Delta);
+        OnUserWheel(input.Delta, new POINT { X = input.X, Y = input.Y });
     }
 
     public override ReadOnlySpan<byte> Grab(PixelRect area)
@@ -63,7 +60,6 @@ internal partial class DesktopStage : ScrollStage
 
     public override void Wheel(int delta, bool horizontal, bool shifted)
     {
-        if (!horizontal || shifted) { Interlocked.Exchange(ref _ownSent, Environment.TickCount64); Interlocked.Increment(ref _own); }
         if (shifted) InputSimulator.ShiftWheel(delta); else InputSimulator.Wheel(delta, horizontal);
     }
 

@@ -318,11 +318,12 @@ public sealed class LongShotSession
 
     // ---- the ends of the page ----
 
-    void OnUserWheel(int delta)
+    void OnUserWheel(int delta, POINT at)
     {
         if (Volatile.Read(ref _pushed) == 0) Interlocked.Exchange(ref _pushedSince, Environment.TickCount64);
         Interlocked.Add(ref _pushed, delta);
-        _takeOver = true;
+        // Elsewhere it scrolls another window, and the automatic scrolling waits for the pointer to come back anyway.
+        if (WindowFinder.Contains(_region, at.X, at.Y)) _takeOver = true;
     }
 
     /// <summary>The wheel turns and nothing moves any more: the page has ended.</summary>
@@ -372,11 +373,15 @@ public sealed class LongShotSession
     {
         lock (_lock)
         {
-            if (_pilot is null) return;
+            if (_pilot is not { } pilot) return;
+            FinishEdge(pilot);
             (_pilot, _autoEnded, _note) = (null, Now, null);
             _autoStop?.Cancel();
         }
     }
+
+    /// <summary>It takes a while until the end of a page is certain. Whoever stops before that gets the last rows of the window too.</summary>
+    void FinishEdge(ScrollPilot pilot) { if (pilot.IsAtEnd(Now)) ReachEdge(pilot.Forward); }
 
     async Task AutoScroll(ScrollPilot pilot, CancellationToken stop)
     {
@@ -424,6 +429,7 @@ public sealed class LongShotSession
             lock (_lock)
             {
                 if (_pilot != pilot) return;
+                if (end is null) FinishEdge(pilot);
                 (_pilot, _autoEnded) = (null, Now);
                 if (pilot.InvertedProven || end == ScrollEnd.Edge) s_inverted = pilot.Inverted;
                 switch (end)

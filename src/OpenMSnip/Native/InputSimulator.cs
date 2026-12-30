@@ -4,7 +4,7 @@ namespace OpenMSnip.Native;
 public static class InputSimulator
 {
     public const ushort Control = 0x11, Shift = 0x10, Alt = 0x12, LeftWin = 0x5B, RightWin = 0x5C;
-    /// <summary>Tells the hooks of the app that a key came from here.</summary>
+    /// <summary>Tells the hooks of the app that a key or a turn of the wheel came from here.</summary>
     public const nint Mark = 0x4F4D534E;
 
     // SAFETY: Windows copies this many structures during the call.
@@ -15,6 +15,7 @@ public static class InputSimulator
         var input = new Win32.INPUT();
         input.u.mi.mouseData = horizontal ? -delta : delta;
         input.u.mi.dwFlags = horizontal ? 0x1000u : 0x0800u;
+        input.u.mi.dwExtraInfo = Mark;
         Send(input);
     }
 
@@ -27,6 +28,7 @@ public static class InputSimulator
         up.u.ki.dwFlags = 2;
         turn.u.mi.mouseData = delta;
         turn.u.mi.dwFlags = 0x0800;
+        turn.u.mi.dwExtraInfo = Mark;
         Send(down, turn, up);
     }
 

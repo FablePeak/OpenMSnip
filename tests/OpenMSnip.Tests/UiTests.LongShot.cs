@@ -48,7 +48,7 @@ public static partial class UiTests
         public void Use(int distance, bool wheel = true)
         {
             Interlocked.Exchange(ref _used, Environment.TickCount64);
-            if (wheel) OnUserWheel(distance > 0 ? -ScrollPilot.Notch : ScrollPilot.Notch);
+            if (wheel) OnUserWheel(distance > 0 ? -ScrollPilot.Notch : ScrollPilot.Notch, Cursor);
             Jump(Offset + distance);
         }
 
@@ -298,6 +298,35 @@ public static partial class UiTests
             await Push(o.Bar, "Copy to clipboard");
             var part = OnPage(s_part);
             ShowsPage(await CopiedPicture(), page, new PixelRect(part.X, part.Y, part.Width, page.Height - part.Y));
+        }));
+        await TestAsync("ui longshot: the last rows are there too when the automatic scrolling is stopped while it waits at the end", () => WithLongShot(async () =>
+        {
+            // It takes a while until the end is certain. Whoever sees it before does not wait for that.
+            foreach (var how in (string[])["wheel", "Stop the automatic scrolling", "Copy to clipboard"])
+            {
+                var page = TallPage(1600);
+                var o = await OpenLongShot(new FakeStage(page, sideways: false), s_part);
+                await Push(o.Bar, "Scroll down automatically");
+                await WaitFor(() => o.Stage.Offset == o.Stage.End, "the end of the page", 25); await Frames(900);
+                True(o.Session.AutoScrolling, $"{how}: still waiting");
+                if (how == "wheel") o.Stage.Use(40); else await Push(o.Bar, how);
+                if (how != "Copy to clipboard") { await WaitFor(() => !o.Session.AutoScrolling, "the stop"); await Push(o.Bar, "Copy to clipboard"); }
+                var part = OnPage(s_part);
+                ShowsPage(await CopiedPicture(), page, new PixelRect(part.X, part.Y, part.Width, page.Height - part.Y));
+            }
+            // In the middle of the page nothing is added.
+            var tall = TallPage(6000); var m = await OpenLongShot(new FakeStage(tall, sideways: false), s_part);
+            await Push(m.Bar, "Scroll down automatically"); await WaitFor(() => m.Stage.Offset > 700, "the middle"); await Push(m.Bar, "Stop the automatic scrolling"); await Frames(300);
+            Equal(s_part.Height + m.Stage.Offset, m.Session.State.Length, "stopped in the middle");
+        }));
+        await TestAsync("ui longshot: a wheel that is turned over another window does not stop the automatic scrolling", () => WithLongShot(async () =>
+        {
+            var o = await OpenLongShot(new FakeStage(TallPage(6000), sideways: false) { Notch = 40 }, s_part);
+            await Push(o.Bar, "Scroll down automatically"); await Frames(500);
+            o.Stage.Cursor = new() { X = 1200, Y = 600 }; await Frames(200);
+            int at = o.Stage.Offset; o.Stage.Use(0); await Frames(200);
+            True(o.Session.AutoScrolling, "it only waits"); Equal(at, o.Stage.Offset);
+            o.Stage.Cursor = new() { X = 500, Y = 300 }; await WaitFor(() => o.Stage.Offset > at, "going on");
         }));
         await TestAsync("ui longshot: automatic scrolling upwards, and turning the wheel by hand ends at the edge as well", () => WithLongShot(async () =>
         {

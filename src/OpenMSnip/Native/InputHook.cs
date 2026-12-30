@@ -4,7 +4,8 @@ using OpenMSnip.Core;
 namespace OpenMSnip.Native;
 
 public enum MouseKind { Down, Up, Wheel, Move }
-public readonly record struct MouseInput(MouseKind Kind, int Button, int X, int Y, int Delta);
+/// <param name="Own">The program turned the wheel itself.</param>
+public readonly record struct MouseInput(MouseKind Kind, int Button, int X, int Y, int Delta, bool Own = false);
 
 /// <summary>
 /// Watches the mouse of the whole desktop and, only while keys are displayed in a recording, the bar for selected text is open or a
@@ -73,7 +74,7 @@ public sealed class InputHook : IDisposable
                     0x200 => new(MouseKind.Move, 0, info.pt.X, info.pt.Y, 0),
                     0x201 or 0x204 or 0x207 => new(MouseKind.Down, (m - 0x201) / 3, info.pt.X, info.pt.Y, 0),
                     0x202 or 0x205 or 0x208 => new(MouseKind.Up, (m - 0x202) / 3, info.pt.X, info.pt.Y, 0),
-                    0x20A => new(MouseKind.Wheel, 0, info.pt.X, info.pt.Y, (short)(info.mouseData >> 16)),
+                    0x20A => new(MouseKind.Wheel, 0, info.pt.X, info.pt.Y, (short)(info.mouseData >> 16), info.dwExtraInfo == InputSimulator.Mark),
                     _ => null,
                 };
                 if (input is { } i) try { s_mouse?.Invoke(i); } catch (Exception e) { Log.Error("hook", "Mouse handler failed", e); }

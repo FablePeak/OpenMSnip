@@ -4,6 +4,13 @@ All notable changes to OpenMSnip. The format is based on [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-30
+
+### Fixed
+
+- **The automatic scrolling takes the last rows of the window also when it is stopped at the end of the page.** It needs more than a second until the end is certain. Whoever copied, stopped it or turned the wheel within that time got a picture without them.
+- A wheel that is turned over another window no longer stops the automatic scrolling, and its own turns are never taken for those of the user, however busy the computer is.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added
